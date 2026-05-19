@@ -51,6 +51,70 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   final RxBool isVideoCompressing = false.obs;
   final RxDouble videoCompressProgress = 0.0.obs;
 
+  /// 上传进度追踪：msgId -> progress (0.0 - 1.0)
+  /// 用于图片/文件上传环形进度指示器 (Req 8.6)
+  final Map<String, RxDouble> uploadProgress = {};
+
+  /// 上传状态追踪：msgId -> status ('uploading' | 'success' | 'failed')
+  /// 用于上传失败状态图标 + 重试入口 (Req 8.7)
+  final Map<String, RxString> uploadStatus = {};
+
+  /// 获取消息的上传进度
+  double getUploadProgress(String msgId) {
+    return uploadProgress[msgId]?.value ?? 0.0;
+  }
+
+  /// 获取消息的上传状态
+  String getUploadStatus(String msgId) {
+    return uploadStatus[msgId]?.value ?? 'success';
+  }
+
+  /// 重试上传失败的消息
+  void retryUpload(String msgId) {
+    final failedUpload = _failedUploads[msgId];
+    if (failedUpload != null) {
+      uploadStatus[msgId]?.value = 'uploading';
+      uploadProgress[msgId]?.value = 0.0;
+      update([const Key('chat_frame')]);
+      _retryMediaUpload(msgId, failedUpload);
+    }
+  }
+
+  /// 存储失败上传的信息，用于重试
+  final Map<String, Map<String, dynamic>> _failedUploads = {};
+
+  /// 重试媒体上传
+  Future<void> _retryMediaUpload(
+      String msgId, Map<String, dynamic> uploadInfo) async {
+    try {
+      final filePath = uploadInfo['filePath'] as String;
+      final fileName = uploadInfo['fileName'] as String;
+      final fileData =
+          await MultipartFile.fromFile(filePath, filename: fileName);
+      Map<String, dynamic> map = {
+        "file": fileData,
+        'msgId': msgId,
+      };
+      FormData formData = FormData.fromMap(map);
+      await _msgApi.sendMediaWithProgress(
+        formData,
+        onSendProgress: (sent, total) {
+          if (total > 0) {
+            uploadProgress[msgId]?.value = sent / total;
+            update([const Key('chat_frame')]);
+          }
+        },
+      );
+      uploadStatus[msgId]?.value = 'success';
+      _failedUploads.remove(msgId);
+      update([const Key('chat_frame')]);
+    } catch (e) {
+      uploadStatus[msgId]?.value = 'failed';
+      update([const Key('chat_frame')]);
+      if (kDebugMode) print('重试上传失败: $e');
+    }
+  }
+
   void cancelVideoCompress() async {
     if (!isVideoCompressing.value) return;
     await _mediaCompressService.cancelVideoCompression();
@@ -64,6 +128,8 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
   // 焦点
   final FocusNode focusNode = FocusNode(skipTraversal: true);
+  bool _isFocusNodeDisposed = false;
+  bool get isFocusNodeDisposed => _isFocusNodeDisposed;
   final RxString panelType = "none".obs;
   late Map<String, dynamic> members = {};
 
@@ -82,6 +148,26 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   late RxBool isAiMuted = false.obs;
   late RxBool isAiSpeakerOn = true.obs;
   late RxBool isReadOnly = false.obs;
+
+  // 滚动位置追踪 - 用于新消息自动滚动逻辑
+  final RxBool isAtBottom = true.obs;
+  final RxBool showNewMessageIndicator = false.obs;
+  int _unreadNewMessageCount = 0;
+  int get unreadNewMessageCount => _unreadNewMessageCount;
+
+  /// 判断当前是否在底部（允许50px的容差）
+  bool _checkIsAtBottom() {
+    if (!scrollController.hasClients) return true;
+    final position = scrollController.position;
+    return (position.maxScrollExtent - position.pixels) <= 50;
+  }
+
+  /// 滚动到底部并清除新消息提示
+  void scrollToBottomAndDismiss() {
+    showNewMessageIndicator.value = false;
+    _unreadNewMessageCount = 0;
+    scrollBottom(animated: true, force: true);
+  }
 
   // 用于信息监听
   StreamSubscription? _subscription;
@@ -207,7 +293,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         _hasInitialMessageLoaded = true;
         isLoading = false;
         update([const Key('chat_frame')]);
-        _scheduleScrollBottomStable(animated: false, delayMs: 50, retries: 2);
+        _scheduleScrollBottomStable(animated: false, delayMs: 50, retries: 5);
         _preloadChatResources(localMessages, maxCount: 24);
 
         // 后台静默同步
@@ -245,7 +331,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         _hasInitialMessageLoaded = true;
         isLoading = false;
         update([const Key('chat_frame')]);
-        _scheduleScrollBottomStable(animated: false, delayMs: 100, retries: 3);
+        _scheduleScrollBottomStable(animated: false, delayMs: 100, retries: 5);
       } else {
         CustomFlutterToast.showErrorToast(
             '获取消息记录失败: ${res['message'] ?? '未知错误'}');
@@ -410,6 +496,44 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       );
       _scrollBottomTimers.add(timer);
     }
+    // 首次加载时启动高度变化监听，确保图片异步加载后仍能滚动到底部
+    _startMaxExtentWatcher(actionVersion, animated: animated);
+  }
+
+  /// 监听列表 maxScrollExtent 变化，在初始加载后 3 秒内自动滚动到底部。
+  /// 解决图片消息异步加载导致列表高度变化后未滚动到底部的问题。
+  Timer? _maxExtentWatcherTimer;
+  double _lastKnownMaxExtent = 0;
+
+  void _startMaxExtentWatcher(int actionVersion, {bool animated = false}) {
+    _maxExtentWatcherTimer?.cancel();
+    _lastKnownMaxExtent = 0;
+
+    int checks = 0;
+    const maxChecks = 15; // 最多检查 15 次，每次间隔 200ms，共 3 秒
+    _maxExtentWatcherTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (timer) {
+        checks++;
+        if (checks > maxChecks ||
+            actionVersion != _scrollActionVersion ||
+            isClosed) {
+          timer.cancel();
+          return;
+        }
+        if (!scrollController.hasClients) return;
+        // 如果用户已经手动滚动离开底部，停止自动滚动
+        if (!_checkIsAtBottom()) {
+          timer.cancel();
+          return;
+        }
+        final currentMax = scrollController.position.maxScrollExtent;
+        if (currentMax > _lastKnownMaxExtent && currentMax > 0) {
+          _lastKnownMaxExtent = currentMax;
+          scrollBottom(animated: animated, force: true);
+        }
+      },
+    );
   }
 
   void scheduleScrollBottom({int delayMs = 125, bool animated = false}) {
@@ -475,26 +599,101 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     }
   }
 
-  // 发送文本消息
+  // 发送文本消息（乐观更新：立即显示，后台发送）
   void sendTextMsg() async {
     if (StringUtil.isNullOrEmpty(msgContentController.text)) return;
     final String content = msgContentController.text;
-    dynamic msg = {
-      'toUserId': _targetId,
+    msgContentController.clear();
+    isSend.value = false;
+
+    // 生成临时消息 ID，用于后续替换
+    final String tempId = 'temp_${DateTime.now().millisecondsSinceEpoch}';
+
+    // 构造临时消息，立即显示（乐观更新）
+    final Map<String, dynamic> tempMsg = {
+      'id': tempId,
+      'fromId': globalData.currentUserId,
+      'toId': _targetId,
       'source': chatInfo['type'],
-      'msgContent': {'type': "text", 'content': content}
+      'msgContent': {'type': 'text', 'content': content},
+      '_sendStatus': 'sending', // 发送中状态
+      '_appear': true,
     };
-    msgContentController.clear(); // 使用clear()简化设置为空字符串
+    _msgListAddMsg(tempMsg);
+
     try {
-      final res = await _msgApi.send(msg);
+      final res = await _msgApi.send({
+        'toUserId': _targetId,
+        'source': chatInfo['type'],
+        'msgContent': {'type': 'text', 'content': content},
+      });
       if (res['code'] == 0) {
-        isSend.value = false;
-        _msgListAddMsg(res['data']);
-        await _onRead(null);
-      } else
+        // 用服务端返回的真实消息替换临时消息
+        final serverMsg = res['data'] as Map<String, dynamic>;
+        serverMsg['_appear'] = true;
+        serverMsg['_sendStatus'] = 'success';
+        msgList = msgList.replace(oldValue: tempMsg, newValue: serverMsg);
+        // 同步更新本地数据库：移除临时消息，写入真实消息
+        if (_messageDb.isInitialized) {
+          _messageDb.saveMessage(_targetId, serverMsg);
+        }
+        update([const Key('chat_frame')]);
+        _onRead(null); // 不 await，后台执行
+      } else {
+        // 标记发送失败
+        tempMsg['_sendStatus'] = 'failed';
+        msgList = msgList.replace(oldValue: tempMsg, newValue: tempMsg);
+        update([const Key('chat_frame')]);
         CustomFlutterToast.showErrorToast('发送失败: ${res['message'] ?? '未知错误'}');
+      }
     } catch (e) {
+      // 标记发送失败
+      tempMsg['_sendStatus'] = 'failed';
+      msgList = msgList.replace(oldValue: tempMsg, newValue: tempMsg);
+      update([const Key('chat_frame')]);
       CustomFlutterToast.showErrorToast('发送消息时发生错误: $e');
+    }
+  }
+
+  // 重试发送失败的文本消息
+  void retryTextMsg(Map<String, dynamic> failedMsg) async {
+    final msgContent = failedMsg['msgContent'];
+    if (msgContent == null || msgContent['type'] != 'text') return;
+    final String content = (msgContent['content'] ?? '').toString();
+    if (content.isEmpty) return;
+
+    // 更新状态为发送中
+    failedMsg['_sendStatus'] = 'sending';
+    msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+    update([const Key('chat_frame')]);
+
+    try {
+      final res = await _msgApi.send({
+        'toUserId': _targetId,
+        'source': chatInfo['type'],
+        'msgContent': {'type': 'text', 'content': content},
+      });
+      if (res['code'] == 0) {
+        final serverMsg = res['data'] as Map<String, dynamic>;
+        serverMsg['_appear'] = true;
+        serverMsg['_sendStatus'] = 'success';
+        msgList = msgList.replace(oldValue: failedMsg, newValue: serverMsg);
+        if (_messageDb.isInitialized) {
+          _messageDb.saveMessage(_targetId, serverMsg);
+        }
+        update([const Key('chat_frame')]);
+        _onRead(null);
+      } else {
+        failedMsg['_sendStatus'] = 'failed';
+        msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+        update([const Key('chat_frame')]);
+        CustomFlutterToast.showErrorToast('重发失败: ${res['message'] ?? '未知错误'}');
+      }
+    } catch (e) {
+      failedMsg['_sendStatus'] = 'failed';
+      msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+      update([const Key('chat_frame')]);
+      CustomFlutterToast.showErrorToast('重发消息时发生错误: $e');
     }
   }
 
@@ -691,11 +890,17 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       _preloadChatResources([msg], maxCount: 1);
       _index = msgList.length;
       update([const Key('chat_frame')]);
-      // 新消息添加时使用动画滚动，延迟稍短
-      scrollBottom(animated: true);
 
-      // 写入本地数据库
-      if (_messageDb.isInitialized) {
+      // 新消息自动滚动逻辑：底部时自动滚动，非底部时显示提示标识
+      if (isAtBottom.value) {
+        scrollBottom(animated: true);
+      } else {
+        _unreadNewMessageCount++;
+        showNewMessageIndicator.value = true;
+      }
+
+      // 写入本地数据库（跳过临时消息，等服务端确认后再写入）
+      if (_messageDb.isInitialized && msg['_sendStatus'] != 'sending') {
         _messageDb.saveMessage(_targetId, msg);
       }
     } catch (e) {
@@ -870,12 +1075,48 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       };
       final res = await _msgApi.send(msg);
       if (res['code'] == 0 && StringUtil.isNotNullOrEmpty(res['data']?['id'])) {
-        Map<String, dynamic> map = {};
-        map["file"] = fileData;
-        map['msgId'] = res['data']['id'];
-        FormData formData = FormData.fromMap(map);
-        await _msgApi.sendMedia(formData);
+        final String msgId = res['data']['id'];
+
+        // 初始化上传进度追踪 (Req 8.6)
+        uploadProgress[msgId] = 0.0.obs;
+        uploadStatus[msgId] = 'uploading'.obs;
+
+        // 先添加消息到列表（显示上传中状态）
         _msgListAddMsg(res['data']);
+
+        // 使用带进度回调的上传方法
+        final uploadFileData =
+            await MultipartFile.fromFile(uploadFile.path, filename: fileName);
+        Map<String, dynamic> map = {};
+        map["file"] = uploadFileData;
+        map['msgId'] = msgId;
+        FormData formData = FormData.fromMap(map);
+
+        try {
+          await _msgApi.sendMediaWithProgress(
+            formData,
+            onSendProgress: (sent, total) {
+              if (total > 0) {
+                uploadProgress[msgId]?.value = sent / total;
+                update([const Key('chat_frame')]);
+              }
+            },
+          );
+          // 上传成功
+          uploadStatus[msgId]?.value = 'success';
+          update([const Key('chat_frame')]);
+        } catch (e) {
+          // 上传失败 (Req 8.7): 显示失败图标 + 重试入口
+          uploadStatus[msgId]?.value = 'failed';
+          _failedUploads[msgId] = {
+            'filePath': uploadFile.path,
+            'fileName': fileName,
+          };
+          update([const Key('chat_frame')]);
+          if (kDebugMode) print('媒体上传失败: $e');
+          CustomFlutterToast.showErrorToast('上传失败，点击重试');
+        }
+
         await _onRead(null);
         return;
       }
@@ -935,8 +1176,10 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       };
       final res = await _msgApi.send(msg);
       if (res['code'] == 0 && StringUtil.isNotNullOrEmpty(res['data']?['id'])) {
+        final voiceFile =
+            await MultipartFile.fromFile(filePath, filename: 'voice.wav');
         Map<String, dynamic> map = {
-          "file": file,
+          "file": voiceFile,
           'msgId': res['data']['id'],
         };
         FormData formData = FormData.fromMap(map);
@@ -1126,7 +1369,9 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         isRecording.value = false;
         isSend.value = true;
         WidgetsBinding.instance
-            .addPostFrameCallback((_) => focusNode.requestFocus());
+            .addPostFrameCallback((_) {
+              if (!_isFocusNodeDisposed) focusNode.requestFocus();
+            });
         update([const Key('chat_frame')]);
       } else
         CustomFlutterToast.showErrorToast(
@@ -1429,6 +1674,16 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
               scrollController.position.minScrollExtent) {
         _loadMore();
       }
+      // 追踪滚动位置，用于新消息自动滚动逻辑
+      final atBottom = _checkIsAtBottom();
+      if (isAtBottom.value != atBottom) {
+        isAtBottom.value = atBottom;
+      }
+      // 滚动到底部时自动清除新消息提示
+      if (atBottom && showNewMessageIndicator.value) {
+        showNewMessageIndicator.value = false;
+        _unreadNewMessageCount = 0;
+      }
     });
 
     // 启动事件监听（轻量级操作）
@@ -1436,8 +1691,10 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
     // 延迟加载消息记录，等待转场动画完成后再加载，避免画面抖动
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isClosed) return;
       // 延迟更长时间，确保转场动画流畅进行
       Future.delayed(const Duration(milliseconds: 150), () {
+        if (isClosed) return;
         _onGetMsgRecode().catchError((error) {
           if (kDebugMode) print('初始化过程中发生错误: $error');
         });
@@ -1451,6 +1708,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
     // 延迟执行耗时操作，确保页面完全渲染后再执行
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isClosed) return;
       // 延迟检查好友状态
       if (chatInfo['type'] == 'user') {
         _onCheckFriend(_targetId);
@@ -1471,7 +1729,10 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   @override
   void onClose() {
     cancelVideoCompress();
-    super.onClose();
+    // 先标记 focusNode 已释放，防止异步回调继续使用
+    _isFocusNodeDisposed = true;
+    focusNode.dispose();
+    _maxExtentWatcherTimer?.cancel();
     for (final timer in _scrollBottomTimers) {
       timer.cancel();
     }
@@ -1479,6 +1740,6 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     msgContentController.dispose();
     scrollController.dispose();
     _subscription?.cancel();
-    focusNode.dispose();
+    super.onClose();
   }
 }

@@ -37,6 +37,20 @@ class MsgApi {
     return response.data;
   }
 
+  /// 带进度回调的媒体上传
+  /// [onSendProgress] 回调参数为 (已发送字节, 总字节)
+  Future<Map<String, dynamic>> sendMediaWithProgress(
+    FormData formData, {
+    void Function(int sent, int total)? onSendProgress,
+  }) async {
+    final response = await _dio.post(
+      '/v1/api/message/send/file/form',
+      data: formData,
+      onSendProgress: onSendProgress,
+    );
+    return response.data;
+  }
+
   Future<Map<String, dynamic>> retract(String msgId, String? targetId) async {
     final response = await _dio.post('/v1/api/message/retraction',
         data: {'msgId': msgId, 'targetId': targetId});

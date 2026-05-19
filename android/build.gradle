@@ -20,9 +20,29 @@ subprojects { project ->
     project.plugins.withId("com.android.library") {
         def androidExt = project.extensions.findByName("android")
         if (androidExt != null && androidExt.hasProperty("namespace")) {
-            def namespaceValue = androidExt.namespace
-            if (namespaceValue == null || namespaceValue.toString().trim().isEmpty()) {
-                androidExt.namespace = "com.linyu.compat.${project.name.replace('-', '_')}"
+            if (androidExt.namespace == null || androidExt.namespace.toString().trim().isEmpty()) {
+                // 从 AndroidManifest.xml 中读取 package 作为 namespace 回退
+                def manifestFile = project.file("src/main/AndroidManifest.xml")
+                if (manifestFile.exists()) {
+                    def manifest = new XmlSlurper().parse(manifestFile)
+                    def pkg = manifest.@package.toString()
+                    if (pkg != null && !pkg.isEmpty()) {
+                        androidExt.namespace = pkg
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 强制所有 library 插件使用 compileSdk 34，解决 android:attr/lStar not found
+// plugins.withId 回调在 apply plugin 时触发，此时 android{} 块尚未执行，
+// 所以需要延迟到 afterEvaluate。排除 :app 因为它已经通过 evaluationDependsOn 先评估了。
+subprojects { sub ->
+    if (sub.name != "app") {
+        sub.afterEvaluate { evaluatedProject ->
+            if (evaluatedProject.plugins.hasPlugin("com.android.library")) {
+                evaluatedProject.android.compileSdk = 34
             }
         }
     }

@@ -1,5 +1,6 @@
 ﻿import 'dart:async';
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -82,6 +83,17 @@ class _ChatContentVoiceState extends State<VoiceMessage> {
     final alignment =
         widget.isRight ? CrossAxisAlignment.end : CrossAxisAlignment.start;
     final radius = BorderRadius.circular(_theme.chatBubbleRadius);
+    final bubbleRadius = widget.isRight
+        ? BorderRadius.only(
+            topLeft: Radius.circular(_theme.chatBubbleRadius),
+            bottomLeft: Radius.circular(_theme.chatBubbleRadius),
+            bottomRight: Radius.circular(_theme.chatBubbleRadius),
+          )
+        : BorderRadius.only(
+            bottomLeft: Radius.circular(_theme.chatBubbleRadius),
+            bottomRight: Radius.circular(_theme.chatBubbleRadius),
+            topRight: Radius.circular(_theme.chatBubbleRadius),
+          );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -100,23 +112,35 @@ class _ChatContentVoiceState extends State<VoiceMessage> {
                       type: widget.isRight ? '' : 'minor',
                       onLoadedMetadata: () {},
                     )
-                  : Container(
-                      width: 120,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        borderRadius: radius,
-                        color:
-                            widget.isRight ? _theme.chatBubbleSent : Colors.white,
-                      ),
-                      alignment: Alignment.center,
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          color: _theme.isWechat
-                              ? const Color(0xFF888888)
-                              : const Color(0xffffffff),
-                          strokeWidth: 2,
+                  : ClipRRect(
+                      borderRadius: bubbleRadius,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(
+                          sigmaX: widget.isRight ? 15.0 : 12.0,
+                          sigmaY: widget.isRight ? 15.0 : 12.0,
+                        ),
+                        child: Container(
+                          width: 120,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            borderRadius: bubbleRadius,
+                            color: widget.isRight
+                                ? Color.lerp(_theme.chatBubbleSent, Colors.white, 0.15)
+                                : (_theme.isDarkMode.value
+                                    ? Colors.white.withOpacity(0.12)
+                                    : Colors.white.withOpacity(0.75)),
+                          ),
+                          alignment: Alignment.center,
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              color: _theme.isWechat
+                                  ? const Color(0xFF888888)
+                                  : const Color(0xffffffff),
+                              strokeWidth: 2,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -127,18 +151,31 @@ class _ChatContentVoiceState extends State<VoiceMessage> {
               style: TextStyle(color: Colors.grey),
             ),
           if (text.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(top: 0.5),
-              decoration: BoxDecoration(
-                color: widget.isRight ? _theme.chatBubbleSent : Colors.white,
-                borderRadius: radius,
-              ),
-              padding: const EdgeInsets.all(8),
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: Text(
-                text,
-                style: TextStyle(
-                  color: widget.isRight ? _theme.chatBubbleSentTextColor : null,
+            ClipRRect(
+              borderRadius: bubbleRadius,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(
+                  sigmaX: widget.isRight ? 15.0 : 12.0,
+                  sigmaY: widget.isRight ? 15.0 : 12.0,
+                ),
+                child: Container(
+                  margin: const EdgeInsets.only(top: 0.5),
+                  decoration: BoxDecoration(
+                    color: widget.isRight
+                        ? Color.lerp(_theme.chatBubbleSent, Colors.white, 0.15)
+                        : (_theme.isDarkMode.value
+                            ? Colors.white.withOpacity(0.12)
+                            : Colors.white.withOpacity(0.75)),
+                    borderRadius: bubbleRadius,
+                  ),
+                  padding: const EdgeInsets.all(8),
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: Text(
+                    text,
+                    style: TextStyle(
+                      color: widget.isRight ? _theme.chatBubbleSentTextColor : null,
+                    ),
+                  ),
                 ),
               ),
             ),

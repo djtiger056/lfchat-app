@@ -8,6 +8,7 @@ import 'package:linyu_mobile/components/custom_flutter_toast/index.dart';
 import 'package:linyu_mobile/utils/chat_frame_prefetch.dart';
 import 'package:linyu_mobile/utils/db/message_db_service.dart';
 import 'package:linyu_mobile/utils/getx_config/global_data.dart';
+import 'package:linyu_mobile/utils/navigation_throttle.dart';
 import 'package:linyu_mobile/utils/performance/performance_sampler.dart';
 import 'package:linyu_mobile/utils/web_socket.dart';
 
@@ -15,7 +16,6 @@ class ChatListLogic extends GetxController {
   final _chatListApi = ChatListApi();
   final FocusNode focusNode = new FocusNode(skipTraversal: true);
   bool isSearchMode = false;
-  bool _isNavigatingToChatFrame = false;
   late List<dynamic> topList = [];
   late List<dynamic> otherList = [];
   late List<dynamic> friendSearchList = [];
@@ -166,17 +166,16 @@ class ChatListLogic extends GetxController {
     dynamic chatInfo, {
     bool refreshOnReturn = false,
   }) async {
-    if (_isNavigatingToChatFrame) return;
+    if (!NavigationThrottle.canNavigate) return;
     if (chatInfo is! Map) {
       CustomFlutterToast.showErrorToast('聊天信息异常，请稍后重试');
       return;
     }
 
-    _isNavigatingToChatFrame = true;
     try {
       _chatFramePrefetch.warmUpChat(chatInfo);
       PerformanceSampler.startChatFrameSwitch();
-      await Get.toNamed('/chat_frame', arguments: {'chatInfo': chatInfo});
+      await NavigationThrottle.toNamed('/chat_frame', arguments: {'chatInfo': chatInfo});
       if (refreshOnReturn) {
         onGetChatList();
         focusNode.unfocus();
@@ -186,7 +185,6 @@ class ChatListLogic extends GetxController {
       if (kDebugMode) print('进入聊天页失败: $e');
       CustomFlutterToast.showErrorToast('进入聊天页失败: $e');
     } finally {
-      _isNavigatingToChatFrame = false;
       // 判断websocket是否连接
       if (!_wsManager.isConnected) _wsManager.connect();
     }

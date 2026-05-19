@@ -10,6 +10,7 @@ import 'package:linyu_mobile/components/custom_text_button/index.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/call.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/financial.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/file.dart';
+import 'package:linyu_mobile/pages/chat_frame/chat_content/glass_context_menu.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/image.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/retraction.dart';
 import 'package:linyu_mobile/pages/chat_frame/chat_content/system.dart';
@@ -45,6 +46,7 @@ class ChatMessage extends StatelessThemeWidget {
     this.onTapChatPortrait,
     this.onDoubleTapChatPortrait,
     this.onLongPressChatPortrait,
+    this.onRetryMsg,
   });
 
   // 消息内容以及聊天信息
@@ -98,6 +100,9 @@ class ChatMessage extends StatelessThemeWidget {
 
   // 点击搜一搜回调（未实现）
   final CallBack? onTapSearch;
+
+  // 重试发送失败消息的回调
+  final void Function(Map<String, dynamic> msg)? onRetryMsg;
 
   // 处理群聊消息的显示名称
   String _handlerGroupDisplayName() {
@@ -218,6 +223,81 @@ class ChatMessage extends StatelessThemeWidget {
     ];
   }
 
+  // 长按消息弹出玻璃风格菜单项（用于 GlassContextMenu）
+  List<GlassMenuItemModel> _glassMenuItems(String type,
+      {bool? toText = true}) {
+    final isWechat = theme.isWechat;
+    return [
+      if (type == 'text')
+        GlassMenuItemModel(
+          title: '复制',
+          icon: isWechat ? CupertinoIcons.doc_on_doc : Icons.content_copy,
+          onTap: () => onTapCopy?.call(msg),
+        ),
+      if (type == 'voice' && toText!)
+        GlassMenuItemModel(
+          title: '转文字',
+          icon: isWechat ? CupertinoIcons.textformat : Icons.text_fields,
+          onTap: () => onTapVoiceToText?.call(msg),
+        ),
+      if (type == 'voice' && !toText!)
+        GlassMenuItemModel(
+          title: '隐藏',
+          icon: isWechat ? CupertinoIcons.eye_slash : Icons.high_quality,
+          onTap: () => onTapVoiceHiddenText?.call(msg),
+        ),
+      if (type != 'call')
+        GlassMenuItemModel(
+          title: '转发',
+          icon: isWechat
+              ? CupertinoIcons.arrowshape_turn_up_right
+              : Icons.send_sharp,
+          onTap: () => onTapRepost?.call(msg),
+        ),
+      if (!isWechat)
+        GlassMenuItemModel(
+          title: '收藏',
+          icon: Icons.collections,
+          onTap: () => onTapFavorite?.call(msg),
+        ),
+      GlassMenuItemModel(
+        title: '删除',
+        icon: isWechat ? CupertinoIcons.delete : Icons.delete,
+        onTap: () => onTapDelete?.call(msg),
+      ),
+      if (msg['fromId'] == globalData.currentUserId)
+        GlassMenuItemModel(
+          title: '撤回',
+          icon: isWechat ? CupertinoIcons.arrow_uturn_left : Icons.reply_all,
+          onTap: () => onTapRetract?.call(msg),
+        ),
+      if (!isWechat)
+        GlassMenuItemModel(
+          title: '多选',
+          icon: Icons.playlist_add_check,
+          onTap: () => onTapMultipleChoice?.call(msg),
+        ),
+      if (!isWechat)
+        GlassMenuItemModel(
+          title: '引用',
+          icon: Icons.format_quote,
+          onTap: () => onTapCite?.call(msg),
+        ),
+      if (!isWechat)
+        GlassMenuItemModel(
+          title: '提醒',
+          icon: Icons.add_alert,
+          onTap: () => onTapRemind?.call(msg),
+        ),
+      if (!isWechat)
+        GlassMenuItemModel(
+          title: '搜一搜',
+          icon: Icons.search,
+          onTap: () => onTapSearch?.call(msg),
+        ),
+    ];
+  }
+
   // 根据消息类型获取组件
   Widget _getComponentByType(Map<String, dynamic> msg, bool isRight) {
     String? type = msg['msgContent']['type'];
@@ -245,23 +325,16 @@ class ChatMessage extends StatelessThemeWidget {
           messageMap[type]!(msg['msgContent']['formUserName']);
       return type == 'retraction' || chatInfo['name'] == null
           ? messageWidget
-          : QuickPopUpMenu(
-              showArrow: true,
-              useGridView: false,
-              darkMode: theme.isWechat ? false : true,
-              pressType: PressType.longPress,
-              menuItems: _menuItems(type!,
+          : GlassContextMenu(
+              onTap: () {
+                if (kDebugMode) print('点击消息 :$msg');
+                onTapMsg?.call();
+              },
+              menuItems: _glassMenuItems(type!,
                   toText: content != null
                       ? content['text'] == null || content['text'].isEmpty
                       : false),
-              dataObj: messageWidget,
-              child: GestureDetector(
-                onTap: () {
-                  if (kDebugMode) print('点击消息 :$msg');
-                  onTapMsg?.call();
-                },
-                child: messageWidget,
-              ),
+              child: messageWidget,
             );
     } else
       // 异常处理
@@ -305,6 +378,40 @@ class ChatMessage extends StatelessThemeWidget {
         onLongPressChatPortrait?.call(msg);
       },
     );
+  }
+
+  // 构建发送状态指示器（仅自己发送的消息显示）
+  Widget _buildSendStatusIndicator() {
+    final sendStatus = (msg['_sendStatus'] ?? 'success').toString();
+    if (sendStatus == 'sending') {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(
+            strokeWidth: 1.5,
+            valueColor: AlwaysStoppedAnimation<Color>(
+              const Color(0xFF999999),
+            ),
+          ),
+        ),
+      );
+    }
+    if (sendStatus == 'failed') {
+      return GestureDetector(
+        onTap: () => onRetryMsg?.call(Map<String, dynamic>.from(msg)),
+        child: const Padding(
+          padding: EdgeInsets.only(bottom: 4),
+          child: Icon(
+            Icons.error_outline,
+            color: Colors.red,
+            size: 18,
+          ),
+        ),
+      );
+    }
+    return const SizedBox.shrink();
   }
 
   @override
@@ -373,8 +480,14 @@ class ChatMessage extends StatelessThemeWidget {
                   ),
                 ],
                 const SizedBox(width: 5),
-                if (isRight && !isRetract)
+                if (isRight && !isRetract) ...[
+                  // 发送状态指示器（群聊）
+                  Padding(
+                    padding: const EdgeInsets.only(top: 22, right: 2),
+                    child: _buildSendStatusIndicator(),
+                  ),
                   _buildChatPortrait(msg, isRight, true),
+                ],
               ],
             ),
           ),
@@ -420,8 +533,14 @@ class ChatMessage extends StatelessThemeWidget {
                   ),
                 ],
                 const SizedBox(width: 8),
-                if (isRight && !isRetract)
+                if (isRight && !isRetract) ...[
+                  // 发送状态指示器（私聊）
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14, right: 2),
+                    child: _buildSendStatusIndicator(),
+                  ),
                   _buildChatPortrait(msg, isRight, false),
+                ],
               ],
             ),
           ),

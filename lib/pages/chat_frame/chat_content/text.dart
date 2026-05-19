@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
+import 'package:linyu_mobile/pages/chat_frame/chat_content/chat_bubble_wrapper.dart';
 import 'package:linyu_mobile/utils/getx_config/config.dart';
 
 class TextMessage extends StatelessThemeWidget {
@@ -14,26 +14,10 @@ class TextMessage extends StatelessThemeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = Radius.circular(theme.chatBubbleRadius);
-    return Container(
+    return ChatBubbleWrapper(
+      isRight: isRight,
       padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isRight ? theme.chatBubbleSent : theme.chatBubbleReceived,
-        borderRadius: isRight
-            ? BorderRadius.only(
-                topLeft: radius,
-                bottomLeft: radius,
-                bottomRight: radius,
-              )
-            : BorderRadius.only(
-                bottomLeft: radius,
-                bottomRight: radius,
-                topRight: radius,
-              ),
-      ),
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(Get.context!).size.width * 0.7,
-      ),
+      maxWidth: MediaQuery.sizeOf(context).width * 0.7,
       child: Text(
         value['msgContent']['content'],
         style: TextStyle(

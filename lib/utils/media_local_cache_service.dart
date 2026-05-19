@@ -94,6 +94,16 @@ class MediaLocalCacheService {
     return url.startsWith('http://') || url.startsWith('https://');
   }
 
+  /// 检测是否是旧版 bug 导致的错误缓存 URL。
+  /// 旧版代码替换 host 后保留了预签名参数，导致签名校验失败返回 403。
+  /// 判断方法：路径以 /file/ 开头，且 URL 包含 X-Amz-Signature 签名参数。
+  Future<bool> _isStaleCachedUrl(String url) async {
+    if (url.isEmpty) return false;
+    // 如果 URL 还带着 MinIO 预签名参数，说明是旧缓存
+    if (url.contains('/file/') && url.contains('X-Amz-Signature')) return true;
+    return false;
+  }
+
   String _urlEntryKey(String url) => 'url::${url.trim()}';
 
   String _stableHash(String value) {
@@ -127,13 +137,21 @@ class MediaLocalCacheService {
     await _ensureInitialized();
 
     final cachedUrl = _entryString(_cacheIndex[msgId], 'url');
-    if (cachedUrl.isNotEmpty) return cachedUrl;
+    // 如果缓存 URL 存在且不是旧版错误重写的地址，直接使用
+    if (cachedUrl.isNotEmpty && !await _isStaleCachedUrl(cachedUrl)) {
+      return cachedUrl;
+    }
+    if (cachedUrl.isNotEmpty) {
+      if (kDebugMode) print('[MediaCache] stale cached url, re-fetching: $cachedUrl');
+    }
 
     try {
       final res = await _msgApi.getMedia(msgId);
+      if (kDebugMode) print('[MediaCache] getMedia raw data: ${res['data']}');
       if (res['code'] == 0 && res['data'] is String) {
         final mediaUrl =
             await NetworkUrlResolver.normalizeUrl((res['data'] as String).trim());
+        if (kDebugMode) print('[MediaCache] normalized mediaUrl: $mediaUrl');
         if (mediaUrl.isEmpty) return '';
         _cacheIndex[msgId] = {
           ...(_cacheIndex[msgId] is Map<String, dynamic>
@@ -202,6 +220,7 @@ class MediaLocalCacheService {
       }
 
       if (!targetFile.existsSync()) {
+        if (kDebugMode) print('[MediaCache] downloading: $resolvedUrl');
         await _dio.download(resolvedUrl, filePath);
       }
 
@@ -272,6 +291,7 @@ class MediaLocalCacheService {
       }
 
       if (!targetFile.existsSync()) {
+        if (kDebugMode) print('[MediaCache] cacheFileByUrl downloading: $normalizedUrl');
         await _dio.download(normalizedUrl, filePath);
       }
 

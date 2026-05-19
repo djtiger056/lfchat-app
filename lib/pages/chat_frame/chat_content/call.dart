@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:linyu_mobile/pages/chat_frame/chat_content/chat_bubble_wrapper.dart';
 import 'package:linyu_mobile/utils/date.dart';
 import 'package:linyu_mobile/utils/getx_config/config.dart';
 
@@ -19,25 +20,11 @@ class CallMessage extends StatelessThemeWidget {
     final content = jsonDecode(value['msgContent']['content']);
     final type = content?['type'];
     final time = content?['time'] ?? 0;
-    final radius = Radius.circular(theme.chatBubbleRadius);
 
-    return Container(
+    return ChatBubbleWrapper(
+      isRight: isRight,
       width: 150,
       height: 40,
-      decoration: BoxDecoration(
-        color: isRight ? theme.chatBubbleSent : theme.chatBubbleReceived,
-        borderRadius: isRight
-            ? BorderRadius.only(
-                topLeft: radius,
-                bottomLeft: radius,
-                bottomRight: radius,
-              )
-            : BorderRadius.only(
-                bottomLeft: radius,
-                bottomRight: radius,
-                topRight: radius,
-              ),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [

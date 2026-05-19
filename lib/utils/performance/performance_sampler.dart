@@ -1,11 +1,20 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
+
+import 'adaptive_degrader.dart';
 
 class PerformanceSampler {
   static final Stopwatch _appLaunchWatch = Stopwatch();
   static bool _appLaunchStarted = false;
   static bool _firstFrameReady = false;
+
+  /// 帧时间采样（最近 60 帧）
+  static final List<int> _frameTimeSamplesMs = <int>[];
+
+  /// 卡顿帧计数
+  static int _jankFrameCount = 0;
 
   static final Stopwatch _navigationSwitchWatch = Stopwatch();
   static int? _navigationFrom;
@@ -107,6 +116,47 @@ class PerformanceSampler {
     );
   }
 
+  /// 报告帧渲染时间
+  ///
+  /// 记录帧时间采样数据，并将帧时间转发给 [AdaptiveDegrader]
+  /// 以触发自适应降级/恢复逻辑。
+  static void reportFrameTime(Duration frameTime) {
+    final int ms = frameTime.inMilliseconds;
+    _appendFrameTimeSample(ms);
+    if (ms > 18) {
+      _jankFrameCount++;
+    }
+
+    // 转发给 AdaptiveDegrader（如果已注册）
+    try {
+      if (Get.isRegistered<AdaptiveDegrader>()) {
+        Get.find<AdaptiveDegrader>().reportFrameTime(frameTime);
+      }
+    } catch (_) {
+      // AdaptiveDegrader 未注册时忽略
+    }
+  }
+
+  /// 获取平均帧时间（毫秒）
+  static double get averageFrameTimeMs => _avgInt(_frameTimeSamplesMs);
+
+  /// 获取估算平均帧率
+  static double get averageFps {
+    final double avgMs = averageFrameTimeMs;
+    if (avgMs <= 0) return 60.0;
+    return 1000.0 / avgMs;
+  }
+
+  /// 获取卡顿帧计数
+  static int get jankFrameCount => _jankFrameCount;
+
+  /// 获取卡顿帧占比
+  static double get jankRatio {
+    if (_frameTimeSamplesMs.isEmpty) return 0.0;
+    return _frameTimeSamplesMs.where((ms) => ms > 18).length /
+        _frameTimeSamplesMs.length;
+  }
+
   static String getSummary() {
     final String firstFrame = _firstFrameReady
         ? '${_appLaunchWatch.elapsedMilliseconds}ms'
@@ -120,7 +170,10 @@ class PerformanceSampler {
     final String chatList = _chatListScrollSamples.isEmpty
         ? '未采样'
         : '${_avgDouble(_chatListScrollSamples.map((item) => item.speedPxPerSec).toList()).toStringAsFixed(1)}px/s';
-    return '首屏:$firstFrame, 底栏切换:$navigation, 聊天页切换:$chatFrame, 聊天列表滚动:$chatList';
+    final String frameTime = _frameTimeSamplesMs.isEmpty
+        ? '未采样'
+        : '${averageFrameTimeMs.toStringAsFixed(1)}ms (${averageFps.toStringAsFixed(1)}fps, jank:$_jankFrameCount)';
+    return '首屏:$firstFrame, 底栏切换:$navigation, 聊天页切换:$chatFrame, 聊天列表滚动:$chatList, 帧时间:$frameTime';
   }
 
   static void _appendIntSample(List<int> list, int value) {
@@ -128,6 +181,13 @@ class PerformanceSampler {
       list.removeAt(0);
     }
     list.add(value);
+  }
+
+  static void _appendFrameTimeSample(int value) {
+    if (_frameTimeSamplesMs.length >= 60) {
+      _frameTimeSamplesMs.removeAt(0);
+    }
+    _frameTimeSamplesMs.add(value);
   }
 
   static void _appendScrollSample(_ScrollSample value) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:chat_bottom_container/panel_container.dart';
 import 'package:chat_bottom_container/typedef.dart';
@@ -95,18 +96,141 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
 
   Decoration? _buildChatBackgroundDecoration(String imagePathOrUrl) {
     final provider = _buildChatBackgroundProvider(imagePathOrUrl);
-    if (provider == null) return null;
+    if (provider != null) {
+      return BoxDecoration(
+        image: DecorationImage(
+          fit: BoxFit.cover,
+          image: provider,
+        ),
+      );
+    }
+    // 渐变背景：固定角度，色差 ≤10% 明度偏移，深色模式自动切换
     return BoxDecoration(
-      image: DecorationImage(
-        fit: BoxFit.cover,
-        image: provider,
-      ),
+      gradient: _buildChatGradient(),
     );
+  }
+
+  /// 构建聊天背景渐变
+  /// 渐变角度固定（从上到下），色差范围在主题色基础上偏移不超过10%明度
+  /// 深色模式自动切换为对应的深色配色方案 (Req 8.8)
+  LinearGradient _buildChatGradient() {
+    if (theme.isDarkMode.value) {
+      // 深色模式渐变：根据主题色调提供不同的深色渐变
+      switch (theme.themeMode.value) {
+        case 'pink':
+          return const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1E1520), // 深色粉色顶部，略带暖调
+              Color(0xFF121212), // 深色底部，标准深色背景
+            ],
+            stops: [0.0, 1.0],
+          );
+        case 'wechat':
+        case 'blue':
+        default:
+          return const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFF1A1A2E), // 深色蓝色顶部，略带蓝调
+              Color(0xFF121212), // 深色底部，标准深色背景
+            ],
+            stops: [0.0, 1.0],
+          );
+      }
+    }
+    // 亮色模式渐变：基于页面背景色的微妙明度偏移（≤10%）
+    switch (theme.themeMode.value) {
+      case 'pink':
+        return const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFFFF8FB), // 粉色主题顶部，略亮
+            Color(0xFFFFF0F5), // 粉色主题底部，略暖
+          ],
+          stops: [0.0, 1.0],
+        );
+      case 'wechat':
+      case 'blue':
+      default:
+        return const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFF5F9FF), // 蓝色主题顶部，略亮
+            Color(0xFFEDF4FF), // 蓝色主题底部，略带蓝调
+          ],
+          stops: [0.0, 1.0],
+        );
+    }
+  }
+
+  /// 构建新消息提示浮动按钮
+  Widget _buildNewMessageIndicator() {
+    return Obx(() {
+      if (!controller.showNewMessageIndicator.value) {
+        return const SizedBox.shrink();
+      }
+      final count = controller.unreadNewMessageCount;
+      return Positioned(
+        bottom: 12,
+        right: 4,
+        child: GestureDetector(
+          onTap: controller.scrollToBottomAndDismiss,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.isDarkMode.value
+                  ? const Color(0xFF2A2A2A)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.12),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+              border: Border.all(
+                color: theme.primaryColor.withOpacity(0.3),
+                width: 0.5,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: theme.primaryColor,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  count > 0 ? '$count条新消息' : '新消息',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.primaryColor,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   Widget _buildPanelContainer() {
     // 添加错误处理
     try {
+      // FocusNode 已释放时不构建面板，避免崩溃
+      if (controller.isFocusNodeDisposed) {
+        return const SizedBox.shrink();
+      }
       return ChatBottomPanelContainer<PanelType>(
         controller: panelController,
         inputFocusNode: controller.focusNode,
@@ -131,7 +255,9 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
   }
 
   void hidePanel() {
-    if (controller.focusNode.hasFocus) controller.focusNode.unfocus();
+    if (!controller.isFocusNodeDisposed && controller.focusNode.hasFocus) {
+      controller.focusNode.unfocus();
+    }
     controller.isReadOnly.value = false;
     panelController.updatePanelType(ChatBottomPanelType.none);
   }
@@ -140,73 +266,75 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
     double height = 300;
     final keyboardHeight = panelController.keyboardHeight;
     if (keyboardHeight != 0) height = keyboardHeight;
-    return SizedBox(
-      height: height,
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Expanded(
-            child: Container(
-              width: MediaQuery.of(Get.context!).size.width,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: theme.panelBackgroundColor,
-                border: Border(
-                  top: BorderSide(
-                    color: theme.dividerColor,
-                    width: 1.0,
+    return Builder(
+      builder: (context) => SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Expanded(
+              child: Container(
+                width: MediaQuery.sizeOf(context).width,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.panelBackgroundColor,
+                  border: Border(
+                    top: BorderSide(
+                      color: theme.dividerColor,
+                      width: 1.0,
+                    ),
                   ),
                 ),
-              ),
-              alignment: Alignment.center,
-              child: Stack(
-                children: [
-                  SingleChildScrollView(
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: Emoji.emojis
-                          .map(
-                            (emoji) => GestureDetector(
-                              onTap: () => controller.onEmojiTap(emoji),
-                              child: Text(
-                                emoji,
-                                style: const TextStyle(fontSize: 24),
+                alignment: Alignment.center,
+                child: Stack(
+                  children: [
+                    SingleChildScrollView(
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: Emoji.emojis
+                            .map(
+                              (emoji) => GestureDetector(
+                                onTap: () => controller.onEmojiTap(emoji),
+                                child: Text(
+                                  emoji,
+                                  style: const TextStyle(fontSize: 24),
+                                ),
                               ),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ),
-                  if (controller.msgContentController.text.isNotEmpty)
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Column(
-                        children: [
-                          GestureDetector(
-                            onTap: controller.removeChar,
-                            child: Container(
-                              width: 60,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(8),
-                                color: Colors.white,
-                                border: Border.all(
-                                    color: theme.dividerColor, width: 1),
-                              ),
-                              child: const Icon(Icons.backspace),
-                            ),
-                          ),
-                        ],
+                            )
+                            .toList(),
                       ),
                     ),
-                ],
+                    if (controller.msgContentController.text.isNotEmpty)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              onTap: controller.removeChar,
+                              child: Container(
+                                width: 60,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8),
+                                  color: Colors.white,
+                                  border: Border.all(
+                                      color: theme.dividerColor, width: 1),
+                                ),
+                                child: const Icon(Icons.backspace),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -215,80 +343,82 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
     double height = 300;
     final keyboardHeight = panelController.keyboardHeight;
     if (keyboardHeight != 0) height = keyboardHeight;
-    return SizedBox(
-      height: height,
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Expanded(
-            child: Container(
-              height: height,
-              width: MediaQuery.of(Get.context!).size.width,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: theme.panelBackgroundColor,
-                border: Border(
-                  top: BorderSide(
-                    color: theme.dividerColor,
-                    width: 1.0,
+    return Builder(
+      builder: (context) => SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Expanded(
+              child: Container(
+                height: height,
+                width: MediaQuery.sizeOf(context).width,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.panelBackgroundColor,
+                  border: Border(
+                    top: BorderSide(
+                      color: theme.dividerColor,
+                      width: 1.0,
+                    ),
                   ),
                 ),
-              ),
-              child: GridView.count(
-                shrinkWrap: true,
-                crossAxisCount: 4,
-                mainAxisSpacing: 10,
-                children: [
-                  _buildIconButton2('图片', _panelImageIcon,
-                      () => controller.cropChatPicture(null)),
-                  _buildIconButton2(
-                    '拍照',
-                    _panelCameraIcon,
-                    () => controller.cropChatPicture(ImageSource.camera),
-                  ),
-                  _buildIconButton2(
-                    '文件',
-                    _panelFileIcon,
-                    () => controller.selectFile(),
-                  ),
-                  _buildIconButton2(
-                    '视频',
-                    _panelVideoIcon,
-                    () => controller.selectVideo(),
-                  ),
-                  _buildIconButton2(
-                    '红包',
-                    _panelRedPacketIcon,
-                    () => controller.onTapSendRedPacket(),
-                  ),
-                  _buildIconButton2(
-                    '转账',
-                    _panelTransferIcon,
-                    () => controller.onTapSendTransfer(),
-                  ),
-                  if (controller.chatInfo['type'] == 'user')
+                child: GridView.count(
+                  shrinkWrap: true,
+                  crossAxisCount: 4,
+                  mainAxisSpacing: 10,
+                  children: [
+                    _buildIconButton2('图片', _panelImageIcon,
+                        () => controller.cropChatPicture(null)),
                     _buildIconButton2(
-                      'AI语音电话',
-                      _panelAiVoiceCallIcon,
-                      controller.startAiCall,
+                      '拍照',
+                      _panelCameraIcon,
+                      () => controller.cropChatPicture(ImageSource.camera),
                     ),
-                  if (controller.chatInfo['type'] == 'user')
                     _buildIconButton2(
-                      '语音通话',
-                      _panelVoiceCallIcon,
-                      () => controller.onInviteVideoChat(true),
+                      '文件',
+                      _panelFileIcon,
+                      () => controller.selectFile(),
                     ),
-                  if (controller.chatInfo['type'] == 'user')
                     _buildIconButton2(
-                      '视频通话',
+                      '视频',
                       _panelVideoIcon,
-                      () => controller.onInviteVideoChat(false),
+                      () => controller.selectVideo(),
                     ),
-                ],
+                    _buildIconButton2(
+                      '红包',
+                      _panelRedPacketIcon,
+                      () => controller.onTapSendRedPacket(),
+                    ),
+                    _buildIconButton2(
+                      '转账',
+                      _panelTransferIcon,
+                      () => controller.onTapSendTransfer(),
+                    ),
+                    if (controller.chatInfo['type'] == 'user')
+                      _buildIconButton2(
+                        'AI语音电话',
+                        _panelAiVoiceCallIcon,
+                        controller.startAiCall,
+                      ),
+                    if (controller.chatInfo['type'] == 'user')
+                      _buildIconButton2(
+                        '语音通话',
+                        _panelVoiceCallIcon,
+                        () => controller.onInviteVideoChat(true),
+                      ),
+                    if (controller.chatInfo['type'] == 'user')
+                      _buildIconButton2(
+                        '视频通话',
+                        _panelVideoIcon,
+                        () => controller.onInviteVideoChat(false),
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -325,6 +455,8 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
+    // 防止 controller 已释放后继续访问
+    if (controller.isClosed || controller.isFocusNodeDisposed) return;
     final view = WidgetsBinding.instance.platformDispatcher.views.first;
     final keyboardHeight = view.viewInsets.bottom / view.devicePixelRatio;
     controller.onKeyboardMetricsChanged(keyboardHeight);
@@ -333,21 +465,26 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
   @override
   Widget buildView(BuildContext context) => GestureDetector(
         onTap: () => controller.panelType.value = 'none',
-        child: Scaffold(
-          resizeToAvoidBottomInset: false,
-          backgroundColor: theme.backgroundColor,
-          appBar: AppBar(
-            centerTitle: true,
-            title: AppBarTitle(
-                StringUtil.isNotNullOrEmpty(controller.chatInfo['remark'])
-                    ? controller.chatInfo['remark']
-                    : controller.chatInfo['name'] ?? ''),
-            backgroundColor: theme.backgroundColor,
-            actions: [
-              if (controller.chatInfo['type'] != 'group')
-                Container(
-                  margin: const EdgeInsets.only(right: 6),
-                  width: 34,
+        // Req 2.2: 主题切换时 300ms 内完成颜色过渡动画
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+          color: theme.backgroundColor,
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              centerTitle: true,
+              title: AppBarTitle(
+                  StringUtil.isNotNullOrEmpty(controller.chatInfo['remark'])
+                      ? controller.chatInfo['remark']
+                      : controller.chatInfo['name'] ?? ''),
+              backgroundColor: Colors.transparent,
+              actions: [
+                if (controller.chatInfo['type'] != 'group')
+                  Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    width: 34,
                   height: 34,
                   decoration: BoxDecoration(
                     color: const Color(0xFFE8F4FD),
@@ -488,8 +625,6 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                                       enabled:
                                           controller.hasInitialMessageLoaded &&
                                               msg['_appear'] == true,
-                                      duration: theme.motionDurationMedium,
-                                      curve: theme.motionCurveEnter,
                                       child: ChatMessage(
                                         key: ValueKey(msg['id']),
                                         onTapChatPortrait:
@@ -515,6 +650,7 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                                         chatInfo: controller.chatInfo,
                                         member:
                                             controller.members[msg['fromId']],
+                                        onRetryMsg: controller.retryTextMsg,
                                       ),
                                     );
                                   },
@@ -531,6 +667,8 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                                       ),
                                     ),
                                   ),
+                                // 新消息提示标识 (Req 8.9)
+                                _buildNewMessageIndicator(),
                               ],
                             ),
                           ),
@@ -539,42 +677,77 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                     ),
                     controller.chatInfo['name'] == null &&
                             controller.chatInfo['type'] == 'group'
-                        ? Container(
-                            color: theme.panelBackgroundColor,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10.0, vertical: 10),
-                            child: const Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text('该群已解散',
-                                    style: TextStyle(
-                                        fontSize: 14, color: Colors.grey))
-                              ],
-                            ),
-                          )
-                        : !controller.isFriend
-                            ? Container(
-                                color: theme.panelBackgroundColor,
+                        ? ClipRect(
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(
+                                sigmaX: 20.0,
+                                sigmaY: 20.0,
+                              ),
+                              child: Container(
+                                color: theme.panelBackgroundColor
+                                    .withOpacity(0.72),
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 10.0, vertical: 10),
                                 child: const Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Text('Ta已不是好友',
+                                    Text('该群已解散',
                                         style: TextStyle(
                                             fontSize: 14, color: Colors.grey))
                                   ],
                                 ),
+                              ),
+                            ),
+                          )
+                        : !controller.isFriend
+                            ? ClipRect(
+                                child: BackdropFilter(
+                                  filter: ImageFilter.blur(
+                                    sigmaX: 20.0,
+                                    sigmaY: 20.0,
+                                  ),
+                                  child: Container(
+                                    color: theme.panelBackgroundColor
+                                        .withOpacity(0.72),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10.0, vertical: 10),
+                                    child: const Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text('Ta已不是好友',
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                color: Colors.grey))
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               )
-                            : Obx(() => Container(
-                                  color: theme.panelBackgroundColor,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10.0, vertical: 10),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
+                            : Obx(() => ClipRect(
+                                  child: BackdropFilter(
+                                    filter: ImageFilter.blur(
+                                      sigmaX: 20.0,
+                                      sigmaY: 20.0,
+                                    ),
+                                    child: Container(
+                                      color: theme.panelBackgroundColor
+                                          .withOpacity(0.72),
+                                      padding: EdgeInsets.only(
+                                        left: 10.0,
+                                        right: 10.0,
+                                        top: 10.0,
+                                        bottom: 10.0 +
+                                            MediaQuery.of(context)
+                                                .padding
+                                                .bottom,
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
                                       Row(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.center,
@@ -587,9 +760,11 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                                                         .value = false;
                                                     WidgetsBinding.instance
                                                         .addPostFrameCallback(
-                                                            (_) => controller
-                                                                .focusNode
-                                                                .requestFocus());
+                                                            (_) {
+                                                              if (!controller.isFocusNodeDisposed) {
+                                                                controller.focusNode.requestFocus();
+                                                              }
+                                                            });
                                                   },
                                                 )
                                               : _buildIconButton1(
@@ -785,7 +960,9 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
                                       _buildPanelContainer(),
                                     ],
                                   ),
-                                )),
+                                ),
+                              ),
+                            )),
                   ],
                 ),
               ),
@@ -910,6 +1087,7 @@ class ChatFramePage extends CustomView<ChatFrameLogic>
               ),
             ],
           ),
+        ),
         ),
       );
 

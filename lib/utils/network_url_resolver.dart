@@ -94,12 +94,17 @@ class NetworkUrlResolver {
     }
 
     if (isFilePath) {
+      // 替换 host 为公网地址，并去掉预签名参数（签名绑定了原始 host，替换后会 403）
+      // 前提：MinIO bucket 已设置公开读权限
       targetUri = sourceUri.replace(
         scheme: apiUri.scheme,
         host: apiUri.host,
         port: 9000,
+        query: '',
       );
-      return targetUri.toString();
+      // Uri.replace(query: '') 会保留 '?'，用 removeFragment 清理
+      final cleanUrl = targetUri.toString().split('?').first;
+      return cleanUrl;
     }
 
     return value;

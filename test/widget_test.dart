@@ -185,8 +185,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(BottomNavigationBar), findsOneWidget);
-    expect(find.text('微信'), findsOneWidget);
+    // 验证导航栏渲染（使用自定义玻璃导航栏，非 BottomNavigationBar）
+    expect(find.text('零风'), findsOneWidget);
     expect(find.text('通讯录'), findsOneWidget);
     expect(find.text('发现'), findsOneWidget);
     expect(find.text('我'), findsOneWidget);
@@ -313,9 +313,9 @@ void main() {
 
     // 初始为 wechat 主题
     expect(theme.isWechat, isTrue);
-    expect(theme.primaryColor, const Color(0xFF07C160));
-    expect(theme.chatBubbleSent, const Color(0xFF95EC69));
-    expect(theme.backgroundColor, const Color(0xFFEDEDED));
+    expect(theme.primaryColor, const Color(0xFF4C9BFF));
+    expect(theme.chatBubbleSent, const Color(0xFF4C9BFF));
+    expect(theme.backgroundColor, const Color(0xFFF5F7FA));
 
     // 切换到 blue 主题
     theme.changeThemeMode('blue');
@@ -331,7 +331,7 @@ void main() {
     // 切换回 wechat 主题
     theme.changeThemeMode('wechat');
     expect(theme.isWechat, isTrue);
-    expect(theme.primaryColor, const Color(0xFF07C160));
+    expect(theme.primaryColor, const Color(0xFF4C9BFF));
 
     // 无效主题名回退到 blue
     theme.changeThemeMode('invalid');
@@ -347,17 +347,17 @@ void main() {
     theme.changeThemeMode('wechat');
 
     // 颜色 Token
-    expect(theme.dividerColor, const Color(0xFFE5E5E5));
+    expect(theme.dividerColor, const Color(0xFFF0F2F5));
     expect(theme.chatBubbleReceived, const Color(0xFFFFFFFF));
-    expect(theme.chatBubbleSentTextColor, const Color(0xFF1F1F1F));
-    expect(theme.panelBackgroundColor, const Color(0xFFF7F7F7));
-    expect(theme.searchBarColor, const Color(0xFFFFFFFF));
+    expect(theme.chatBubbleSentTextColor, const Color(0xFFFFFFFF));
+    expect(theme.panelBackgroundColor, const Color(0xFFF5F7FA));
+    expect(theme.searchBarColor, const Color(0xFFF0F4F8));
 
     // 尺寸 Token
-    expect(theme.chatBubbleRadius, 6.0);
-    expect(theme.searchBoxRadius, 6.0);
-    expect(theme.popupMenuRadius, 8.0);
-    expect(theme.cardRadius, 8.0);
+    expect(theme.chatBubbleRadius, 16.0);
+    expect(theme.searchBoxRadius, 12.0);
+    expect(theme.popupMenuRadius, 12.0);
+    expect(theme.cardRadius, 16.0);
 
     // 字号 Token
     expect(theme.titleLargeFontSize, 17.0);
@@ -380,7 +380,7 @@ void main() {
 
     // blue 主题对比
     theme.changeThemeMode('blue');
-    expect(theme.chatBubbleRadius, 10.0);
+    expect(theme.chatBubbleRadius, 14.0);
     expect(theme.cardRadius, 10.0);
     expect(theme.avatarRadiusFor(50), 25.0); // 圆形
 

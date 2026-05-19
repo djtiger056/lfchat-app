@@ -31,16 +31,23 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
 
   GlobalThemeConfig theme = Get.find<GlobalThemeConfig>();
 
+  bool get _isSafe => mounted;
+
   void startRecording() async {
+    if (!_isSafe) return;
     var status = await Permission.microphone.request();
+    if (!_isSafe) return;
     if (!status.isGranted) {
       CustomFlutterToast.showErrorToast("权限申请失败，请在设置中手动开启麦克风权限");
       return;
     }
+    if (!_isSafe) return;
     if (await Vibration.hasVibrator()) {
       Vibration.vibrate(duration: 50);
     }
+    if (!_isSafe) return;
     final directory = await getTemporaryDirectory();
+    if (!_isSafe) return;
     _filePath = '${directory.path}/voice.wav';
     await _record.start(
       path: _filePath,
@@ -54,12 +61,18 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
 
   void _startTimer() {
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!_isSafe) {
+        timer.cancel();
+        return;
+      }
       if (_recordingSeconds >= 60) {
         _stopRecording(autoStop: true);
       } else {
+        if (!_isSafe) return;
         setState(() {
           _recordingSeconds++;
         });
+        if (!_isSafe) return;
         _overlayEntry.markNeedsBuild();
       }
     });
@@ -67,10 +80,13 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
 
   Future<void> _updateAmplitude() async {
     while (_isRecording) {
+      if (!_isSafe) break;
       try {
         final amplitude = await _record.getAmplitude();
+        if (!_isSafe || !_isRecording) break;
         double normalizedAmplitude = (amplitude.current + 50) / 50;
         normalizedAmplitude = normalizedAmplitude.clamp(0.0, 1.0);
+        if (!_isSafe) break;
         setState(() {
           // 将现有的振幅值向左移动
           for (int i = 0; i < _amplitudes.length - 1; i++) {
@@ -79,6 +95,7 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
           // 在最右端添加新的振幅值
           _amplitudes[_amplitudes.length - 1] = normalizedAmplitude;
         });
+        if (!_isSafe) break;
         _overlayEntry.markNeedsBuild();
       } catch (e) {
         debugPrint('$e');
@@ -89,8 +106,13 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
 
   void _stopRecording({bool autoStop = false}) async {
     _timer?.cancel();
+    if (!_isSafe) {
+      return;
+    }
     final filePath = await _record.stop();
-    _overlayEntry.remove();
+    if (_isSafe) {
+      _overlayEntry.remove();
+    }
     if (!_isCanceled && !autoStop && filePath != null) {
       widget.onFinish?.call(filePath, _recordingSeconds);
     } else if (autoStop && filePath != null) {
@@ -110,7 +132,9 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onLongPressStart: (details) {
+        if (!_isSafe) return;
         startRecording();
+        if (!_isSafe) return;
         setState(() {
           _isRecording = true;
           _isCanceled = false;
@@ -120,6 +144,7 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
         _showRecordDialog(context);
       },
       onLongPressMoveUpdate: (details) {
+        if (!_isSafe) return;
         setState(() {
           _currentPosition = details.globalPosition;
           if (_currentPosition.dy < _startPosition.dy - 50) {
@@ -133,6 +158,7 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
             }
           }
         });
+        if (!_isSafe) return;
         _overlayEntry.markNeedsBuild();
       },
       onLongPressEnd: (details) {
@@ -159,6 +185,7 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
   }
 
   void _showRecordDialog(BuildContext context) {
+    if (!_isSafe) return;
     _overlayEntry = OverlayEntry(
       builder: (context) => Positioned(
         left: 0,
@@ -232,6 +259,7 @@ class _VoiceRecordButtonState extends State<CustomVoiceRecordButton> {
       ),
     );
 
+    if (!_isSafe) return;
     Overlay.of(context).insert(_overlayEntry);
   }
 }

@@ -1,11 +1,14 @@
 ﻿import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:linyu_mobile/components/custom_image/index.dart';
+import 'package:linyu_mobile/pages/chat_frame/chat_content/upload_progress_indicator.dart';
+import 'package:linyu_mobile/pages/chat_frame/logic.dart';
 import 'package:linyu_mobile/utils/getx_config/global_theme_config.dart';
 import 'package:linyu_mobile/utils/media_local_cache_service.dart';
 
@@ -207,45 +210,101 @@ class _ImageMessageState extends State<ImageMessage> {
         final data = snapshot.data;
         if (data != null && data.hasImage) {
           final bubbleSize = _calcBubbleSize(context, data);
-          return Container(
-            height: bubbleSize.height,
-            width: bubbleSize.width,
-            decoration: BoxDecoration(
-              color: Colors.black,
-              borderRadius: bubbleRadius,
-            ),
-            child: ClipRRect(
-              borderRadius: bubbleRadius,
-              child: CustomImage(
-                url: data.displayUrl,
-                viewerUrl: data.viewerUrl,
+          return _buildWithUploadOverlay(
+            msgId: _resolveMsgId(),
+            isRight: widget.isRight,
+            child: Container(
+              height: bubbleSize.height,
+              width: bubbleSize.width,
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: bubbleRadius,
+              ),
+              child: ClipRRect(
+                borderRadius: bubbleRadius,
+                child: CustomImage(
+                  url: data.displayUrl,
+                  viewerUrl: data.viewerUrl,
+                ),
               ),
             ),
           );
         }
 
-        return Container(
-          width: placeholderSize,
-          height: placeholderSize,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: widget.isRight
-                ? theme.chatBubbleSent
-                : theme.chatBubbleReceived,
-            borderRadius: bubbleRadius,
-          ),
-          child: SizedBox(
-            width: 26,
-            height: 26,
-            child: CircularProgressIndicator(
-              color: theme.isWechat
-                  ? const Color(0xFF888888)
-                  : const Color(0xffffffff),
-              strokeWidth: 2,
+        // 加载中占位 - 使用玻璃效果
+        return ClipRRect(
+          borderRadius: bubbleRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: widget.isRight ? 15.0 : 12.0,
+              sigmaY: widget.isRight ? 15.0 : 12.0,
+            ),
+            child: Container(
+              width: placeholderSize,
+              height: placeholderSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.isRight
+                    ? Color.lerp(theme.chatBubbleSent, Colors.white, 0.15)
+                    : (theme.isDarkMode.value
+                        ? Colors.white.withOpacity(0.12)
+                        : Colors.white.withOpacity(0.75)),
+                borderRadius: bubbleRadius,
+              ),
+              child: SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(
+                  color: theme.isWechat
+                      ? const Color(0xFF888888)
+                      : const Color(0xffffffff),
+                  strokeWidth: 2,
+                ),
+              ),
             ),
           ),
         );
       },
     );
+  }
+
+  /// 构建带上传进度覆盖层的图片消息
+  /// Req 8.6: 环形进度指示器，实时百分比，更新间隔 ≤500ms
+  /// Req 8.7: 上传失败状态图标 + 重试入口
+  Widget _buildWithUploadOverlay({
+    required String msgId,
+    required bool isRight,
+    required Widget child,
+  }) {
+    if (msgId.isEmpty || !isRight) return child;
+
+    // 尝试获取 ChatFrameLogic 来读取上传状态
+    try {
+      final logic = Get.find<ChatFrameLogic>();
+      final statusStr = logic.getUploadStatus(msgId);
+      if (statusStr == 'success') return child;
+
+      final progress = logic.getUploadProgress(msgId);
+      final status = statusStr == 'failed'
+          ? UploadStatus.failed
+          : UploadStatus.uploading;
+
+      return Stack(
+        children: [
+          child,
+          UploadProgressOverlay(
+            progress: progress,
+            status: status,
+            isRight: isRight,
+            onRetry: status == UploadStatus.failed
+                ? () => logic.retryUpload(msgId)
+                : null,
+          ),
+        ],
+      );
+    } catch (_) {
+      // ChatFrameLogic 不可用时直接返回子组件
+      return child;
+    }
   }
 }

@@ -2,6 +2,48 @@ import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:linyu_mobile/design_system/tokens/colors.dart';
+import 'package:linyu_mobile/design_system/glass/glass_parameters.dart';
+import 'package:linyu_mobile/design_system/theme/theme_persistence.dart';
+
+/// 全局主题配置 - 主题引擎核心控制器
+///
+/// 基于 GetX 响应式机制实现主题切换的端到端集成：
+///
+/// ## 主题切换全流程（Req 1.7, 2.2, 2.3, 2.5）
+///
+/// 1. **用户触发** → 调用 [toggleDarkMode] 或 [changeThemeMode]
+/// 2. **响应式分发** → [isDarkMode] / [themeMode] 为 Rx 变量，变更后 GetX
+///    自动通知所有通过 `Obx()` 监听的页面/组件，分发延迟 <100ms（Req 2.3）
+/// 3. **颜色过渡动画** → 各页面使用 `AnimatedContainer(duration: 300ms)` 和
+///    `AnimatedDefaultTextStyle(duration: 300ms)` 实现平滑颜色过渡（Req 2.2）
+/// 4. **玻璃效果适配** → [glassConfig] getter 根据 isDarkMode 自动返回适配后的
+///    GlassConfig，GlassWrapper/GlassCard 组件在重建时获取新配置
+/// 5. **持久化** → 每次切换后异步写入 SharedPreferences（Req 2.5），
+///    写入失败时保持内存状态，下次切换时重试（Req 2.8）
+/// 6. **启动恢复** → [onInit] 中调用 [_loadPreference] 从 SharedPreferences
+///    恢复上次保存的主题偏好
+///
+/// ## 4 种主题组合（Req 2.1）
+///
+/// | isDarkMode | themeMode | 颜色方案 |
+/// |------------|-----------|----------|
+/// | false      | blue/wechat | LinyuColors.lightBlue |
+/// | false      | pink      | LinyuColors.lightPink |
+/// | true       | blue/wechat | LinyuColors.darkBlue |
+/// | true       | pink      | LinyuColors.darkPink |
+///
+/// ## 第三方库集成（Req 15.4）
+///
+/// GlassWrapper/GlassCard 组件通过 [glassConfig] getter 获取当前玻璃效果参数，
+/// 主题切换时页面重建会传入新的 GlassConfig，第三方库组件在 300ms 内完成视觉更新。
+///
+/// ## 页面集成模式
+///
+/// 所有 16 个页面模块通过以下方式响应主题变更：
+/// - 使用 `Obx(() { theme.isDarkMode.value; ... })` 注册响应式依赖
+/// - 使用 `AnimatedContainer(duration: 300ms)` 实现颜色过渡
+/// - 通过 `theme.colors` getter 获取当前颜色令牌
 class GlobalThemeConfig extends GetxController {
   static const List<String> _supportedThemeModes = [
     'blue',
@@ -11,31 +53,108 @@ class GlobalThemeConfig extends GetxController {
 
   late RxString themeMode = 'wechat'.obs;
 
+  /// 深色模式开关
+  late RxBool isDarkMode = false.obs;
+
+  /// 当前颜色令牌集，根据 isDarkMode 和 themeMode 解析
+  LinyuColors get colors => _resolveColors();
+
+  /// 当前玻璃效果配置，深色模式下自动适配
+  GlassConfig get glassConfig => _resolveGlassConfig();
+
+  /// 切换深色模式
+  Future<void> toggleDarkMode() async {
+    isDarkMode.value = !isDarkMode.value;
+    await _persistPreference();
+    update();
+  }
+
+  /// 解析当前颜色令牌
+  ///
+  /// 'pink' 映射到粉色方案，其他（'blue'、'wechat'）映射到蓝色方案
+  LinyuColors _resolveColors() {
+    if (isDarkMode.value) {
+      return themeMode.value == 'pink'
+          ? LinyuColors.darkPink
+          : LinyuColors.darkBlue;
+    }
+    return themeMode.value == 'pink'
+        ? LinyuColors.lightPink
+        : LinyuColors.lightBlue;
+  }
+
+  /// 解析当前玻璃效果配置
+  ///
+  /// 深色模式下通过 adaptForDarkMode() 调整透明度和模糊参数，
+  /// 亮色模式下通过 adaptForLightMode() 增强玻璃材质可见度。
+  GlassConfig _resolveGlassConfig() {
+    const baseConfig = GlassConfig();
+    if (isDarkMode.value) {
+      return baseConfig.adaptForDarkMode();
+    }
+    return baseConfig.adaptForLightMode();
+  }
+
   void changeThemeMode(String mode) {
     final targetMode = _supportedThemeModes.contains(mode) ? mode : 'blue';
     if (themeMode.value == targetMode) return;
     themeMode.value = targetMode;
-    _saveThemeMode(targetMode);
+    _persistPreference();
     update();
   }
 
-  Future<void> _saveThemeMode(String mode) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('themeMode', mode);
+  /// 持久化主题偏好（themeMode + isDarkMode）
+  ///
+  /// 写入失败时保持内存状态不变，下次切换时重试（Req 2.8）
+  Future<void> _persistPreference() async {
+    try {
+      // 优先使用 GetX 已注册的 SharedPreferences 实例
+      final SharedPreferences prefs;
+      if (Get.isRegistered<SharedPreferences>()) {
+        prefs = Get.find<SharedPreferences>();
+      } else {
+        prefs = await SharedPreferences.getInstance();
+      }
+      final preference = ThemePreference(
+        themeMode: themeMode.value,
+        isDarkMode: isDarkMode.value,
+      );
+      await preference.persist(prefs);
+    } catch (_) {
+      // 写入失败时保持内存状态，下次切换时重试
+    }
   }
 
-  Future<void> _loadThemeMode() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedMode = prefs.getString('themeMode');
-    if (savedMode == null || !_supportedThemeModes.contains(savedMode)) return;
-    themeMode.value = savedMode;
-    update();
+  /// 加载主题偏好（themeMode + isDarkMode）
+  ///
+  /// 如果 SharedPreferences 中无已保存值，使用默认偏好（亮色 + wechat）
+  /// 如果 themeMode 不在支持列表中，回退到默认值
+  Future<void> _loadPreference() async {
+    try {
+      // 优先使用 GetX 已注册的 SharedPreferences 实例（在 main() 中初始化），
+      // 避免额外的异步等待，确保主题偏好在首帧前尽快加载
+      final SharedPreferences prefs;
+      if (Get.isRegistered<SharedPreferences>()) {
+        prefs = Get.find<SharedPreferences>();
+      } else {
+        prefs = await SharedPreferences.getInstance();
+      }
+      final preference = ThemePreference.load(prefs);
+      // 验证 themeMode 在支持列表中
+      if (_supportedThemeModes.contains(preference.themeMode)) {
+        themeMode.value = preference.themeMode;
+      }
+      isDarkMode.value = preference.isDarkMode;
+      update();
+    } catch (_) {
+      // 读取失败时使用默认值（已在字段初始化中设置）
+    }
   }
 
   @override
   void onInit() {
     super.onInit();
-    _loadThemeMode();
+    _loadPreference();
   }
 
   bool get isWechat => themeMode.value == 'wechat';
@@ -97,6 +216,9 @@ class GlobalThemeConfig extends GetxController {
 
   //搜索框背景色
   Color get searchBarColor {
+    if (isDarkMode.value) {
+      return const Color(0xFF2A2A2A);
+    }
     switch (themeMode.value) {
       case 'blue':
         return const Color(0xFFE3ECFF);
@@ -110,6 +232,9 @@ class GlobalThemeConfig extends GetxController {
   }
 
   Color get backgroundColor {
+    if (isDarkMode.value) {
+      return const Color(0xFF121212);
+    }
     switch (themeMode.value) {
       case 'wechat':
         return const Color(0xFFF5F7FA);
@@ -119,6 +244,9 @@ class GlobalThemeConfig extends GetxController {
   }
 
   Color get panelBackgroundColor {
+    if (isDarkMode.value) {
+      return const Color(0xFF1E1E1E);
+    }
     switch (themeMode.value) {
       case 'wechat':
         return const Color(0xFFF5F7FA);
@@ -128,6 +256,9 @@ class GlobalThemeConfig extends GetxController {
   }
 
   Color get navigationBarColor {
+    if (isDarkMode.value) {
+      return const Color(0xFF1E1E1E);
+    }
     switch (themeMode.value) {
       case 'wechat':
         return const Color(0xFFF5F7FA);
@@ -137,6 +268,9 @@ class GlobalThemeConfig extends GetxController {
   }
 
   Color get dividerColor {
+    if (isDarkMode.value) {
+      return const Color(0xFF3A3A3A);
+    }
     switch (themeMode.value) {
       case 'wechat':
         return const Color(0xFFF0F2F5);
@@ -155,6 +289,9 @@ class GlobalThemeConfig extends GetxController {
   }
 
   Color get chatBubbleReceived {
+    if (isDarkMode.value) {
+      return const Color(0xFF2A2A2A);
+    }
     return const Color(0xFFFFFFFF);
   }
 
@@ -172,7 +309,7 @@ class GlobalThemeConfig extends GetxController {
       case 'wechat':
         return 16;
       default:
-        return 10;
+        return 14;
     }
   }
 

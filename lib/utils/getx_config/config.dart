@@ -91,18 +91,28 @@ abstract class CustomWidget<T extends GetxController> extends StatelessWidget {
   StatelessElement createElement() => StatelessElement(this);
 
   /// 构建
+  ///
+  /// 使用 GetBuilder<GlobalThemeConfig> 包裹 GetBuilder<T>，确保主题切换时
+  /// 所有页面自动重建（Req 2.3）。
+  /// GlobalThemeConfig 在 toggleDarkMode/changeThemeMode 时调用 update()，
+  /// 触发外层 GetBuilder 重建，从而将主题变更分发到所有子页面。
+  /// 相比 Obx 包裹 GetBuilder 的方案，此方案避免了快速导航时
+  /// StatefulWidget 元素竞态导致的 '_dependents.isEmpty' 断言失败。
   @override
-  Widget build(BuildContext context) => GetBuilder<T>(
-        id: key,
-        assignId: true,
-        initState: (GetBuilderState<T> state) => this.init(context),
-        didChangeDependencies: (GetBuilderState<T> state) =>
-            this.didChangeDependencies(context),
-        didUpdateWidget: this.didUpdateWidget,
-        builder: (controller) {
-          return this.buildWidget(context);
-        },
-        dispose: (GetBuilderState<T> state) => this.close(context),
+  Widget build(BuildContext context) => GetBuilder<GlobalThemeConfig>(
+        builder: (_) => GetBuilder<T>(
+          id: key,
+          assignId: true,
+          autoRemove: true,
+          initState: (GetBuilderState<T> state) => this.init(context),
+          didChangeDependencies: (GetBuilderState<T> state) =>
+              this.didChangeDependencies(context),
+          didUpdateWidget: this.didUpdateWidget,
+          builder: (controller) {
+            return this.buildWidget(context);
+          },
+          dispose: (GetBuilderState<T> state) => this.close(context),
+        ),
       );
 }
 
@@ -187,18 +197,26 @@ abstract class CustomView<T extends Logic> extends StatelessWidget {
   StatelessElement createElement() => StatelessElement(this);
 
   /// 构建
+  ///
+  /// 使用 GetBuilder<GlobalThemeConfig> 包裹 GetBuilder<T>，确保主题切换时
+  /// 所有页面自动重建（Req 2.3）。
+  /// GlobalThemeConfig 在 toggleDarkMode/changeThemeMode 时调用 update()，
+  /// 触发外层 GetBuilder 重建，从而将主题变更分发到所有子页面。
+  /// 相比 Obx 包裹 GetBuilder 的方案，此方案避免了快速导航时
+  /// StatefulWidget 元素竞态导致的 '_dependents.isEmpty' 断言失败。
   @override
-  Widget build(BuildContext context) => GetBuilder<T>(
-        id: key,
-        assignId: true,
-        // 开启控制器随着view的生命周期一起销毁
-        key: Key("${context.widget.hashCode}_builder"),
-        initState: (GetBuilderState<T> state) => this.init(context),
-        didChangeDependencies: (GetBuilderState<T> state) =>
-            this.didChangeDependencies(context),
-        didUpdateWidget: this.didUpdateWidget,
-        builder: (_) => this.buildView(context),
-        dispose: (GetBuilderState<T> state) => this.close(context),
+  Widget build(BuildContext context) => GetBuilder<GlobalThemeConfig>(
+        builder: (_) => GetBuilder<T>(
+          id: key,
+          assignId: true,
+          autoRemove: true,
+          initState: (GetBuilderState<T> state) => this.init(context),
+          didChangeDependencies: (GetBuilderState<T> state) =>
+              this.didChangeDependencies(context),
+          didUpdateWidget: this.didUpdateWidget,
+          builder: (_) => this.buildView(context),
+          dispose: (GetBuilderState<T> state) => this.close(context),
+        ),
       );
 }
 
