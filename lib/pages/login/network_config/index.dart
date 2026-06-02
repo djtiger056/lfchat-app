@@ -93,7 +93,7 @@ class _NetworkConfigPageState extends State<NetworkConfigPage> {
                   const SizedBox(height: 10),
                   CustomTextField(
                     controller: _aiGatewayBaseUrlController,
-                    hintText: '例如: http://192.168.1.17:8002',
+                    hintText: '例如: http://192.168.1.17:8003',
                   ),
                   const SizedBox(height: 12),
                   const Text(

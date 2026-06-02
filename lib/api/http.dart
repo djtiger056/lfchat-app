@@ -7,7 +7,7 @@ import 'package:linyu_mobile/utils/network_url_resolver.dart';
 class Http {
   static final Http _instance = Http._internal();
   static const String _defaultBaseUrl = 'http://120.26.114.174:9200';
-  static const String _defaultAiGatewayBaseUrl = 'http://120.26.114.174:8002';
+  static const String _defaultAiGatewayBaseUrl = 'http://120.26.114.174:8003';
 
   factory Http() => _instance;
 
@@ -103,8 +103,8 @@ class Http {
       return _defaultAiGatewayBaseUrl;
     }
     final int port = uri.hasPort
-        ? (uri.port == 9200 ? 8002 : uri.port)
-        : 8002;
+        ? (uri.port == 9200 ? 8003 : uri.port)
+        : 8003;
     return Uri(
       scheme: uri.scheme,
       host: uri.host,

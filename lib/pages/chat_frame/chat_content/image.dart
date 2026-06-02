@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -45,6 +45,7 @@ class ImageMessage extends StatefulWidget {
 
 class _ImageMessageState extends State<ImageMessage> {
   Future<_ImageRenderData>? _imageFuture;
+  bool _hasReportedVisualReady = false;
 
   String _resolveMsgId() {
     final msgId = widget._mediaCacheService.resolveMediaMsgId(widget.value);
@@ -169,7 +170,17 @@ class _ImageMessageState extends State<ImageMessage> {
   }
 
   void _resetFuture() {
+    _hasReportedVisualReady = false;
     _imageFuture = _onGetImg();
+  }
+
+  void _reportVisualReadyOnce() {
+    if (_hasReportedVisualReady) return;
+    _hasReportedVisualReady = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !Get.isRegistered<ChatFrameLogic>()) return;
+      Get.find<ChatFrameLogic>().onMessageVisualReady();
+    });
   }
 
   @override
@@ -209,6 +220,7 @@ class _ImageMessageState extends State<ImageMessage> {
       builder: (context, snapshot) {
         final data = snapshot.data;
         if (data != null && data.hasImage) {
+          _reportVisualReadyOnce();
           final bubbleSize = _calcBubbleSize(context, data);
           return _buildWithUploadOverlay(
             msgId: _resolveMsgId(),
@@ -285,9 +297,8 @@ class _ImageMessageState extends State<ImageMessage> {
       if (statusStr == 'success') return child;
 
       final progress = logic.getUploadProgress(msgId);
-      final status = statusStr == 'failed'
-          ? UploadStatus.failed
-          : UploadStatus.uploading;
+      final status =
+          statusStr == 'failed' ? UploadStatus.failed : UploadStatus.uploading;
 
       return Stack(
         children: [

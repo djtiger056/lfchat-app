@@ -2,7 +2,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class NetworkUrlResolver {
   static const String _defaultApiBaseUrl = 'http://120.26.114.174:9200';
-  static const String _defaultAiGatewayBaseUrl = 'http://120.26.114.174:8002';
+  static const String _defaultAiGatewayBaseUrl = 'http://120.26.114.174:8003';
   static const String _defaultWsUrl = 'ws://120.26.114.174:9100';
 
   static Future<String> normalizeUrl(String rawUrl) async {
@@ -159,7 +159,7 @@ class NetworkUrlResolver {
     return Uri(
       scheme: uri.scheme,
       host: uri.host,
-      port: 8002,
+      port: 8003,
     ).toString();
   }
 

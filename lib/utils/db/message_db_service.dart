@@ -64,6 +64,29 @@ class MessageDbService {
 
   bool get isInitialized => _db != null;
 
+  Map<String, dynamic> _sanitizeMessage(dynamic message) {
+    dynamic sanitizeValue(dynamic value) {
+      if (value is Map) {
+        final result = <String, dynamic>{};
+        value.forEach((key, child) {
+          final normalizedKey = key.toString();
+          if (normalizedKey.startsWith('_')) return;
+          result[normalizedKey] = sanitizeValue(child);
+        });
+        return result;
+      }
+      if (value is List) {
+        return value.map(sanitizeValue).toList(growable: false);
+      }
+      return value;
+    }
+
+    if (message is! Map) return <String, dynamic>{};
+    return Map<String, dynamic>.from(
+      sanitizeValue(Map<String, dynamic>.from(message)) as Map,
+    );
+  }
+
   /// 批量保存消息
   Future<void> saveMessages(String targetId, List<dynamic> messages) async {
     if (messages.isEmpty || !isInitialized) return;
@@ -72,10 +95,11 @@ class MessageDbService {
 
     for (final msg in messages) {
       if (msg is! Map) continue;
-      final id = (msg['id'] ?? '').toString();
+      final sanitizedMsg = _sanitizeMessage(msg);
+      final id = (sanitizedMsg['id'] ?? '').toString();
       if (id.isEmpty) continue;
 
-      final msgContent = msg['msgContent'];
+      final msgContent = sanitizedMsg['msgContent'];
       final msgContentStr =
           msgContent is Map ? jsonEncode(msgContent) : msgContent.toString();
 
@@ -84,14 +108,14 @@ class MessageDbService {
         {
           'id': id,
           'target_id': targetId,
-          'from_id': (msg['fromId'] ?? '').toString(),
-          'to_id': (msg['toId'] ?? '').toString(),
-          'source': (msg['source'] ?? '').toString(),
-          'type': (msg['type'] ?? '').toString(),
+          'from_id': (sanitizedMsg['fromId'] ?? '').toString(),
+          'to_id': (sanitizedMsg['toId'] ?? '').toString(),
+          'source': (sanitizedMsg['source'] ?? '').toString(),
+          'type': (sanitizedMsg['type'] ?? '').toString(),
           'msg_content': msgContentStr,
-          'create_time': msg['createTime'] ?? 0,
-          'is_show_time': msg['isShowTime'] == true ? 1 : 0,
-          'raw_json': jsonEncode(msg),
+          'create_time': sanitizedMsg['createTime'] ?? 0,
+          'is_show_time': sanitizedMsg['isShowTime'] == true ? 1 : 0,
+          'raw_json': jsonEncode(sanitizedMsg),
           'inserted_at': now,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -103,10 +127,11 @@ class MessageDbService {
   /// 保存单条消息
   Future<void> saveMessage(String targetId, dynamic msg) async {
     if (msg is! Map || !isInitialized) return;
-    final id = (msg['id'] ?? '').toString();
+    final sanitizedMsg = _sanitizeMessage(msg);
+    final id = (sanitizedMsg['id'] ?? '').toString();
     if (id.isEmpty) return;
 
-    final msgContent = msg['msgContent'];
+    final msgContent = sanitizedMsg['msgContent'];
     final msgContentStr =
         msgContent is Map ? jsonEncode(msgContent) : msgContent.toString();
 
@@ -115,14 +140,14 @@ class MessageDbService {
       {
         'id': id,
         'target_id': targetId,
-        'from_id': (msg['fromId'] ?? '').toString(),
-        'to_id': (msg['toId'] ?? '').toString(),
-        'source': (msg['source'] ?? '').toString(),
-        'type': (msg['type'] ?? '').toString(),
+        'from_id': (sanitizedMsg['fromId'] ?? '').toString(),
+        'to_id': (sanitizedMsg['toId'] ?? '').toString(),
+        'source': (sanitizedMsg['source'] ?? '').toString(),
+        'type': (sanitizedMsg['type'] ?? '').toString(),
         'msg_content': msgContentStr,
-        'create_time': msg['createTime'] ?? 0,
-        'is_show_time': msg['isShowTime'] == true ? 1 : 0,
-        'raw_json': jsonEncode(msg),
+        'create_time': sanitizedMsg['createTime'] ?? 0,
+        'is_show_time': sanitizedMsg['isShowTime'] == true ? 1 : 0,
+        'raw_json': jsonEncode(sanitizedMsg),
         'inserted_at': DateTime.now().millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -146,7 +171,7 @@ class MessageDbService {
     return rows.reversed.map((row) {
       try {
         final raw = jsonDecode(row['raw_json'] as String);
-        if (raw is Map<String, dynamic>) return raw;
+        if (raw is Map<String, dynamic>) return _sanitizeMessage(raw);
       } catch (_) {}
       return _rowToMessage(row);
     }).toList();
@@ -170,7 +195,7 @@ class MessageDbService {
     return rows.reversed.map((row) {
       try {
         final raw = jsonDecode(row['raw_json'] as String);
-        if (raw is Map<String, dynamic>) return raw;
+        if (raw is Map<String, dynamic>) return _sanitizeMessage(raw);
       } catch (_) {}
       return _rowToMessage(row);
     }).toList();
@@ -189,10 +214,11 @@ class MessageDbService {
   /// 更新消息（撤回场景）
   Future<void> updateMessage(String targetId, dynamic msg) async {
     if (msg is! Map || !isInitialized) return;
-    final id = (msg['id'] ?? '').toString();
+    final sanitizedMsg = _sanitizeMessage(msg);
+    final id = (sanitizedMsg['id'] ?? '').toString();
     if (id.isEmpty) return;
 
-    final msgContent = msg['msgContent'];
+    final msgContent = sanitizedMsg['msgContent'];
     final msgContentStr =
         msgContent is Map ? jsonEncode(msgContent) : msgContent.toString();
 
@@ -200,8 +226,8 @@ class MessageDbService {
       'messages',
       {
         'msg_content': msgContentStr,
-        'type': (msg['type'] ?? '').toString(),
-        'raw_json': jsonEncode(msg),
+        'type': (sanitizedMsg['type'] ?? '').toString(),
+        'raw_json': jsonEncode(sanitizedMsg),
       },
       where: 'id = ?',
       whereArgs: [id],

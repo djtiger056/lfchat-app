@@ -11,6 +11,7 @@ import 'package:linyu_mobile/pages/contacts/chat_group_information/set_group_nam
 import 'package:linyu_mobile/pages/contacts/chat_group_information/set_group_remark/index.dart';
 import 'package:linyu_mobile/pages/contacts/create_chat_group/index.dart';
 import 'package:linyu_mobile/pages/contacts/create_chat_group/select_user/index.dart';
+import 'package:linyu_mobile/pages/discover/ai_tavern/index.dart';
 import 'package:linyu_mobile/pages/file_details/index.dart';
 import 'package:linyu_mobile/pages/image_viewer/image_viewer_update/index.dart';
 import 'package:linyu_mobile/pages/image_viewer/index.dart';
@@ -286,6 +287,11 @@ class AppRoutes {
       GetPage(
         name: '/ai_voice_call',
         page: () => AiCallSheetPage(key: const Key('ai_voice_call')),
+        binding: ControllerBinding(),
+      ),
+      GetPage(
+        name: '/ai_tavern',
+        page: () => const AiTavernPage(key: Key('ai_tavern')),
         binding: ControllerBinding(),
       ),
       GetPage(

@@ -37,6 +37,10 @@ import 'package:linyu_mobile/utils/db/message_db_service.dart';
 import 'index.dart';
 
 class ChatFrameLogic extends Logic<ChatFramePage> {
+  static const int _snapshotTtlMs = 5 * 60 * 1000;
+  static final Map<String, _ChatFrameSnapshot> _messageSnapshots =
+      <String, _ChatFrameSnapshot>{};
+
   // 后端接口
   final _msgApi = MsgApi();
   final _chatListApi = ChatListApi();
@@ -179,6 +183,9 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   int _backgroundResolveVersion = 0;
   bool _isLoadingMore = false;
   bool _hasInitialMessageLoaded = false;
+  bool _keepBottomLocked = false;
+  Timer? _bottomLockTimer;
+  double _lastAutoScrollTargetExtent = 0;
 
   bool get hasInitialMessageLoaded => _hasInitialMessageLoaded;
 
@@ -200,6 +207,11 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   int _index = 0;
   bool isLoading = false;
   bool hasMore = true;
+
+  static void clearMessageSnapshot(String targetId) {
+    if (targetId.trim().isEmpty) return;
+    _messageSnapshots.remove(targetId.trim());
+  }
 
   // 是否为好友
   bool _isFriend = true;
@@ -243,6 +255,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
                   _messageDb.updateMessage(_targetId, data);
                 }
                 _onRead(null);
+                _saveMessageSnapshot();
                 update([const Key('chat_frame')]);
                 return;
               }
@@ -276,6 +289,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       msgList = [];
       isLoading = false;
       _hasInitialMessageLoaded = true;
+      _saveMessageSnapshot();
       update([const Key('chat_frame')]);
       return;
     }
@@ -283,16 +297,13 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
     // ===== 阶段1：本地优先（仅首次加载时尝试） =====
     if ((index == null || index == 0) && _messageDb.isInitialized) {
-      final localMessages =
-          await _messageDb.getLatestMessages(_targetId, limit: _num);
+      final localMessages = _prepareHistoryMessages(
+        await _messageDb.getLatestMessages(_targetId, limit: _num),
+      );
       if (requestVersion != _recordRequestVersion) return;
 
       if (localMessages.isNotEmpty) {
-        msgList = localMessages;
-        _index = msgList.length;
-        _hasInitialMessageLoaded = true;
-        isLoading = false;
-        update([const Key('chat_frame')]);
+        _applyInitialMessages(localMessages, shouldUpdate: true);
         _scheduleScrollBottomStable(animated: false, delayMs: 50, retries: 5);
         _preloadChatResources(localMessages, maxCount: 24);
 
@@ -317,7 +328,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       if (requestVersion != _recordRequestVersion) return;
 
       if (res['code'] == 0 && res['data'] is List) {
-        final newMsgList = res['data'] as List;
+        final newMsgList = _prepareHistoryMessages(res['data'] as List);
         _index = newMsgList.length;
         hasMore = newMsgList.length >= _num;
         _preloadChatResources(newMsgList, maxCount: 24);
@@ -330,6 +341,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         msgList = newMsgList;
         _hasInitialMessageLoaded = true;
         isLoading = false;
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
         _scheduleScrollBottomStable(animated: false, delayMs: 100, retries: 5);
       } else {
@@ -341,14 +353,12 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     } catch (e) {
       // 网络失败时尝试从本地加载
       if (_messageDb.isInitialized && msgList.isEmpty) {
-        final localMessages =
-            await _messageDb.getLatestMessages(_targetId, limit: _num);
-        if (localMessages.isNotEmpty && requestVersion == _recordRequestVersion) {
-          msgList = localMessages;
-          _index = msgList.length;
-          _hasInitialMessageLoaded = true;
-          isLoading = false;
-          update([const Key('chat_frame')]);
+        final localMessages = _prepareHistoryMessages(
+          await _messageDb.getLatestMessages(_targetId, limit: _num),
+        );
+        if (localMessages.isNotEmpty &&
+            requestVersion == _recordRequestVersion) {
+          _applyInitialMessages(localMessages, shouldUpdate: true);
           _scheduleScrollBottomStable(animated: false, delayMs: 50, retries: 2);
           return;
         }
@@ -366,7 +376,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       if (requestVersion != _recordRequestVersion || isClosed) return;
 
       if (res['code'] == 0 && res['data'] is List) {
-        final serverMessages = res['data'] as List;
+        final serverMessages = _prepareHistoryMessages(res['data'] as List);
         hasMore = serverMessages.length >= _num;
         _index = serverMessages.length;
 
@@ -382,6 +392,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
         if (localLatestId != serverLatestId) {
           msgList = serverMessages;
+          _saveMessageSnapshot();
           update([const Key('chat_frame')]);
           _scheduleScrollBottomStable(animated: true, delayMs: 50, retries: 1);
         }
@@ -399,30 +410,32 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     try {
       final res = await _msgApi.record(_targetId, _index, _num);
       if (res['code'] == 0) {
-        final List<dynamic> data = res['data'] ?? [];
-        if (data.isEmpty) {
+        final List<dynamic> olderMessages = _prepareHistoryMessages(
+            List<dynamic>.from(res['data'] ?? const []));
+        if (olderMessages.isEmpty) {
           hasMore = false;
         } else {
           // 写入本地 DB
           if (_messageDb.isInitialized) {
-            _messageDb.saveMessages(_targetId, data);
+            _messageDb.saveMessages(_targetId, olderMessages);
           }
 
           if (!scrollController.hasClients) {
-            msgList.insertAll(0, data);
+            msgList.insertAll(0, olderMessages);
             _index = msgList.length;
-            hasMore = data.length >= _num;
+            hasMore = olderMessages.length >= _num;
             _isLoadingMore = false;
+            _saveMessageSnapshot();
             update([const Key('chat_frame')]);
             return;
           }
           final double previousScrollOffset = scrollController.position.pixels;
           final double previousMaxScrollExtent =
               scrollController.position.maxScrollExtent;
-          msgList.insertAll(0, data);
+          msgList.insertAll(0, olderMessages);
           _index = msgList.length;
-          hasMore = data.length >= _num;
-          _preloadChatResources(data, maxCount: 12);
+          hasMore = olderMessages.length >= _num;
+          _preloadChatResources(olderMessages, maxCount: 12);
 
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!scrollController.hasClients) return;
@@ -437,6 +450,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
           });
         }
         _isLoadingMore = false;
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
       } else {
         CustomFlutterToast.showErrorToast(
@@ -452,6 +466,115 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   }
 
   // 滚动到底部
+  List<dynamic> _prepareHistoryMessages(List<dynamic> messages) {
+    return messages.map((message) {
+      if (message is! Map) return message;
+      final normalized = Map<String, dynamic>.from(message);
+      normalized.removeWhere((key, _) => key.startsWith('_'));
+      return normalized;
+    }).toList(growable: true);
+  }
+
+  bool _tryRestoreInitialMessages() {
+    final routeMessages = Get.arguments?['initialMessages'];
+    if (routeMessages is List && routeMessages.isNotEmpty) {
+      _applyInitialMessages(routeMessages, shouldUpdate: false);
+      return true;
+    }
+
+    final snapshot = _messageSnapshots[_targetId];
+    if (snapshot == null || snapshot.isExpired(_snapshotTtlMs)) return false;
+    _applyInitialMessages(
+      snapshot.messages,
+      shouldUpdate: false,
+      hasMoreOverride: snapshot.hasMore,
+      sanitizeMessages: false,
+    );
+    return true;
+  }
+
+  void _applyInitialMessages(
+    List<dynamic> messages, {
+    required bool shouldUpdate,
+    bool? hasMoreOverride,
+    bool sanitizeMessages = true,
+  }) {
+    final preparedMessages =
+        sanitizeMessages ? _prepareHistoryMessages(messages) : messages;
+    if (preparedMessages.isEmpty) return;
+
+    msgList = preparedMessages;
+    _index = msgList.length;
+    hasMore = hasMoreOverride ?? preparedMessages.length >= _num;
+    _hasInitialMessageLoaded = true;
+    isLoading = false;
+    _saveMessageSnapshot();
+    if (shouldUpdate) update([const Key('chat_frame')]);
+  }
+
+  void _saveMessageSnapshot() {
+    if (_targetId.isEmpty || msgList.isEmpty) return;
+    _messageSnapshots[_targetId] = _ChatFrameSnapshot(
+      messages: _cloneMessagesForSnapshot(msgList),
+      hasMore: hasMore,
+      savedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  List<dynamic> _cloneMessagesForSnapshot(List<dynamic> messages) {
+    dynamic cloneValue(dynamic value) {
+      if (value is Map) {
+        final cloned = <String, dynamic>{};
+        value.forEach((key, child) {
+          final normalizedKey = key.toString();
+          if (normalizedKey == '_appear') return;
+          cloned[normalizedKey] = cloneValue(child);
+        });
+        return cloned;
+      }
+      if (value is List) return value.map(cloneValue).toList(growable: true);
+      return value;
+    }
+
+    return messages.map(cloneValue).toList(growable: true);
+  }
+
+  void _startBottomLock({
+    Duration duration = const Duration(seconds: 8),
+  }) {
+    _keepBottomLocked = true;
+    _bottomLockTimer?.cancel();
+    _bottomLockTimer = Timer(duration, () {
+      _keepBottomLocked = false;
+    });
+    if (scrollController.hasClients) {
+      final position = scrollController.position;
+      _lastKnownMaxExtent = position.maxScrollExtent;
+      _lastAutoScrollTargetExtent = position.maxScrollExtent;
+    }
+  }
+
+  void _stopBottomLock() {
+    _keepBottomLocked = false;
+    _bottomLockTimer?.cancel();
+    _bottomLockTimer = null;
+  }
+
+  bool _hasUserMovedAwayFromBottomLock() {
+    if (!scrollController.hasClients) return false;
+    return scrollController.position.pixels <
+        (_lastAutoScrollTargetExtent - 56);
+  }
+
+  void onMessageVisualReady() {
+    if (isClosed || !_keepBottomLocked || !scrollController.hasClients) return;
+    if (_hasUserMovedAwayFromBottomLock()) {
+      _stopBottomLock();
+      return;
+    }
+    scrollBottom(animated: false, force: true);
+  }
+
   void scrollBottom({
     bool animated = true,
     bool force = false,
@@ -461,6 +584,8 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       final position = scrollController.position;
       final double maxScrollExtent = position.maxScrollExtent;
       final double currentOffset = position.pixels;
+      _lastKnownMaxExtent = maxScrollExtent;
+      _lastAutoScrollTargetExtent = maxScrollExtent;
       if (!force && (maxScrollExtent - currentOffset).abs() <= 1) return;
 
       if (!animated) {
@@ -482,6 +607,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     int retries = 3,
     bool force = true,
   }) {
+    _startBottomLock();
     final int actionVersion = ++_scrollActionVersion;
     for (int i = 0; i < retries; i++) {
       late final Timer timer;
@@ -507,10 +633,12 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
   void _startMaxExtentWatcher(int actionVersion, {bool animated = false}) {
     _maxExtentWatcherTimer?.cancel();
-    _lastKnownMaxExtent = 0;
+    _lastKnownMaxExtent = scrollController.hasClients
+        ? scrollController.position.maxScrollExtent
+        : 0;
 
     int checks = 0;
-    const maxChecks = 15; // 最多检查 15 次，每次间隔 200ms，共 3 秒
+    const maxChecks = 40; // 最多检查 8 秒，覆盖慢图和弱网场景
     _maxExtentWatcherTimer = Timer.periodic(
       const Duration(milliseconds: 200),
       (timer) {
@@ -522,8 +650,13 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
           return;
         }
         if (!scrollController.hasClients) return;
-        // 如果用户已经手动滚动离开底部，停止自动滚动
-        if (!_checkIsAtBottom()) {
+        if (!_keepBottomLocked) {
+          timer.cancel();
+          return;
+        }
+        // 只有用户真的往上滚离开了上一次自动贴底目标，才停止自动滚动。
+        if (_hasUserMovedAwayFromBottomLock()) {
+          _stopBottomLock();
           timer.cancel();
           return;
         }
@@ -637,12 +770,14 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         if (_messageDb.isInitialized) {
           _messageDb.saveMessage(_targetId, serverMsg);
         }
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
         _onRead(null); // 不 await，后台执行
       } else {
         // 标记发送失败
         tempMsg['_sendStatus'] = 'failed';
         msgList = msgList.replace(oldValue: tempMsg, newValue: tempMsg);
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
         CustomFlutterToast.showErrorToast('发送失败: ${res['message'] ?? '未知错误'}');
       }
@@ -650,6 +785,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       // 标记发送失败
       tempMsg['_sendStatus'] = 'failed';
       msgList = msgList.replace(oldValue: tempMsg, newValue: tempMsg);
+      _saveMessageSnapshot();
       update([const Key('chat_frame')]);
       CustomFlutterToast.showErrorToast('发送消息时发生错误: $e');
     }
@@ -665,6 +801,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     // 更新状态为发送中
     failedMsg['_sendStatus'] = 'sending';
     msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+    _saveMessageSnapshot();
     update([const Key('chat_frame')]);
 
     try {
@@ -681,17 +818,20 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         if (_messageDb.isInitialized) {
           _messageDb.saveMessage(_targetId, serverMsg);
         }
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
         _onRead(null);
       } else {
         failedMsg['_sendStatus'] = 'failed';
         msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
         CustomFlutterToast.showErrorToast('重发失败: ${res['message'] ?? '未知错误'}');
       }
     } catch (e) {
       failedMsg['_sendStatus'] = 'failed';
       msgList = msgList.replace(oldValue: failedMsg, newValue: failedMsg);
+      _saveMessageSnapshot();
       update([const Key('chat_frame')]);
       CustomFlutterToast.showErrorToast('重发消息时发生错误: $e');
     }
@@ -889,6 +1029,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       msgList.add(msg);
       _preloadChatResources([msg], maxCount: 1);
       _index = msgList.length;
+      _saveMessageSnapshot();
       update([const Key('chat_frame')]);
 
       // 新消息自动滚动逻辑：底部时自动滚动，非底部时显示提示标识
@@ -1356,6 +1497,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       CustomFlutterToast.showErrorToast('撤回失败: $e');
     } finally {
       isLoading = false;
+      _saveMessageSnapshot();
       update([const Key('chat_frame')]);
     }
   }
@@ -1368,10 +1510,9 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         msgContentController.text = result['data']['msgContent']['content'];
         isRecording.value = false;
         isSend.value = true;
-        WidgetsBinding.instance
-            .addPostFrameCallback((_) {
-              if (!_isFocusNodeDisposed) focusNode.requestFocus();
-            });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!_isFocusNodeDisposed) focusNode.requestFocus();
+        });
         update([const Key('chat_frame')]);
       } else
         CustomFlutterToast.showErrorToast(
@@ -1384,6 +1525,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
   // 更新消息列表
   void _updateMessageList(dynamic oldMsg, dynamic newMsg) {
     msgList = msgList.replace(oldValue: oldMsg, newValue: newMsg);
+    _saveMessageSnapshot();
     update([const Key('chat_frame')]);
   }
 
@@ -1395,6 +1537,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     msgList = msgList.replace(
         oldValue: msg,
         newValue: msg..['msgContent']['content'] = jsonEncode(content));
+    _saveMessageSnapshot();
     update([const Key('chat_frame')]);
   }
 
@@ -1446,6 +1589,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
         content['text'] = '';
         newMsg['msgContent']['content'] = jsonEncode(content);
         msgList = msgList.replace(oldValue: msg, newValue: newMsg);
+        _saveMessageSnapshot();
         update([const Key('chat_frame')]);
       }
     } catch (e) {
@@ -1679,6 +1823,12 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
       if (isAtBottom.value != atBottom) {
         isAtBottom.value = atBottom;
       }
+      if (_keepBottomLocked && _hasUserMovedAwayFromBottomLock()) {
+        _stopBottomLock();
+      }
+      if (atBottom && scrollController.hasClients) {
+        _lastAutoScrollTargetExtent = scrollController.position.maxScrollExtent;
+      }
       // 滚动到底部时自动清除新消息提示
       if (atBottom && showNewMessageIndicator.value) {
         showNewMessageIndicator.value = false;
@@ -1689,17 +1839,24 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     // 启动事件监听（轻量级操作）
     _eventListen();
 
-    // 延迟加载消息记录，等待转场动画完成后再加载，避免画面抖动
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (isClosed) return;
-      // 延迟更长时间，确保转场动画流畅进行
-      Future.delayed(const Duration(milliseconds: 150), () {
+    final restoredInitialMessages = _tryRestoreInitialMessages();
+    if (restoredInitialMessages) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (isClosed) return;
+        _scheduleScrollBottomStable(animated: false, delayMs: 16, retries: 3);
+        _syncFromServer(_recordRequestVersion).catchError((error) {
+          if (kDebugMode) print('后台同步消息失败: $error');
+        });
+      });
+    } else {
+      // 首帧后立刻加载本地消息，避免进入聊天页出现明显空白等待。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         if (isClosed) return;
         _onGetMsgRecode().catchError((error) {
           if (kDebugMode) print('初始化过程中发生错误: $error');
         });
       });
-    });
+    }
   }
 
   @override
@@ -1719,10 +1876,6 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
 
       // 延迟标记为已读
       _onRead(null);
-
-      // 延迟滚动到底部，确保消息列表完全渲染后再滚动
-      // 增加延迟时间，避免在转场动画期间滚动导致抖动
-      _scheduleScrollBottomStable(animated: false, delayMs: 200, retries: 3);
     });
   }
 
@@ -1733,6 +1886,7 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     _isFocusNodeDisposed = true;
     focusNode.dispose();
     _maxExtentWatcherTimer?.cancel();
+    _bottomLockTimer?.cancel();
     for (final timer in _scrollBottomTimers) {
       timer.cancel();
     }
@@ -1741,5 +1895,21 @@ class ChatFrameLogic extends Logic<ChatFramePage> {
     scrollController.dispose();
     _subscription?.cancel();
     super.onClose();
+  }
+}
+
+class _ChatFrameSnapshot {
+  _ChatFrameSnapshot({
+    required this.messages,
+    required this.hasMore,
+    required this.savedAt,
+  });
+
+  final List<dynamic> messages;
+  final bool hasMore;
+  final int savedAt;
+
+  bool isExpired(int ttlMs) {
+    return DateTime.now().millisecondsSinceEpoch - savedAt > ttlMs;
   }
 }

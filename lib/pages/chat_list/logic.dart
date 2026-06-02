@@ -1,9 +1,10 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:linyu_mobile/api/chat_list_api.dart';
+import 'package:linyu_mobile/pages/chat_frame/logic.dart';
 import 'package:linyu_mobile/components/custom_flutter_toast/index.dart';
 import 'package:linyu_mobile/utils/chat_frame_prefetch.dart';
 import 'package:linyu_mobile/utils/db/message_db_service.dart';
@@ -66,8 +67,11 @@ class ChatListLogic extends GetxController {
       _chatListApi.delete(id).then((res) {
         if (res['code'] == 0) {
           // 清理本地消息缓存
-          if (targetId != null && targetId.isNotEmpty && _messageDb.isInitialized) {
+          if (targetId != null &&
+              targetId.isNotEmpty &&
+              _messageDb.isInitialized) {
             _messageDb.deleteConversation(targetId);
+            ChatFrameLogic.clearMessageSnapshot(targetId);
           }
           onGetChatList();
         }
@@ -175,7 +179,11 @@ class ChatListLogic extends GetxController {
     try {
       _chatFramePrefetch.warmUpChat(chatInfo);
       PerformanceSampler.startChatFrameSwitch();
-      await NavigationThrottle.toNamed('/chat_frame', arguments: {'chatInfo': chatInfo});
+      final initialMessages = await _loadInitialChatMessages(chatInfo);
+      await NavigationThrottle.toNamed('/chat_frame', arguments: {
+        'chatInfo': chatInfo,
+        if (initialMessages.isNotEmpty) 'initialMessages': initialMessages,
+      });
       if (refreshOnReturn) {
         onGetChatList();
         focusNode.unfocus();
@@ -188,6 +196,27 @@ class ChatListLogic extends GetxController {
       // 判断websocket是否连接
       if (!_wsManager.isConnected) _wsManager.connect();
     }
+  }
+
+  Future<List<dynamic>> _loadInitialChatMessages(Map chatInfo) async {
+    if (!_messageDb.isInitialized) return const [];
+    final targetId = _resolveChatTargetId(chatInfo);
+    if (targetId.isEmpty) return const [];
+
+    try {
+      return await _messageDb.getLatestMessages(targetId, limit: 20);
+    } catch (e) {
+      if (kDebugMode) print('预取聊天消息失败: $e');
+      return const [];
+    }
+  }
+
+  String _resolveChatTargetId(Map chatInfo) {
+    for (final key in const ['fromId', 'toId', 'friendId', 'id']) {
+      final value = chatInfo[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return '';
   }
 
   @override

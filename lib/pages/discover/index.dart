@@ -185,6 +185,13 @@ class _DiscoverPageContentState extends State<_DiscoverPageContent>
         route: '/qr_code_scan',
       ),
       DiscoverEntry(
+        id: 'ai_tavern',
+        icon: CupertinoIcons.sparkles,
+        iconGradient: [Color(0xFF9B6BFF), Color(0xFFFFA45C)],
+        title: 'AI酒馆',
+        route: '/ai_tavern',
+      ),
+      DiscoverEntry(
         id: 'shake',
         icon: CupertinoIcons.device_phone_portrait,
         iconGradient: [Color(0xFFFF6B6B), Color(0xFFFF8E53)],
@@ -295,8 +302,7 @@ class _DiscoverPageContentState extends State<_DiscoverPageContent>
               ),
               child: _MomentPreviewCard(
                 thumbnails: _momentThumbnails,
-                onTap: () =>
-                    Get.toNamed('/talk', arguments: {'title': '朋友圈'}),
+                onTap: () => Get.toNamed('/talk', arguments: {'title': '朋友圈'}),
               ),
             ),
           ),
@@ -324,8 +330,7 @@ class _DiscoverPageContentState extends State<_DiscoverPageContent>
                     return Transform.scale(
                       scale: _entryAnimations[index].value,
                       child: Opacity(
-                        opacity: _entryAnimations[index].value
-                            .clamp(0.0, 1.0),
+                        opacity: _entryAnimations[index].value.clamp(0.0, 1.0),
                         child: child,
                       ),
                     );
@@ -688,81 +693,74 @@ class _DiscoverGridCardState extends State<_DiscoverGridCard>
   Widget build(BuildContext context) {
     final colors = GetInstance().find<GlobalThemeConfig>().colors;
 
-    return GestureDetector(
-      onTapDown: (_) => _pressController.forward(),
-      onTapUp: (_) {
-        _pressController.reverse();
-        _onTap();
+    return AnimatedBuilder(
+      animation: _scaleAnimation,
+      builder: (context, child) {
+        return Transform.scale(
+          scale: _scaleAnimation.value,
+          child: child,
+        );
       },
-      onTapCancel: () => _pressController.reverse(),
-      child: AnimatedBuilder(
-        animation: _scaleAnimation,
-        builder: (context, child) {
-          return Transform.scale(
-            scale: _scaleAnimation.value,
-            child: child,
-          );
-        },
-        child: GlassCard(
-          config: const GlassConfig(
-            blurSigma: 12.0,
-            backgroundOpacity: 0.2,
+      child: GlassCard(
+        config: const GlassConfig(
+          blurSigma: 12.0,
+          backgroundOpacity: 0.2,
+          borderRadius: LinyuRadius.largeRadius,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            // Req 10.2: 涟漪效果
+            onTapDown: (_) => _pressController.forward(),
+            onTapUp: (_) => _pressController.reverse(),
+            onTapCancel: () => _pressController.reverse(),
+            onTap: _onTap,
             borderRadius: LinyuRadius.largeRadius,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              // Req 10.2: 涟漪效果
-              onTap: () {}, // 实际导航由 GestureDetector 处理
-              borderRadius: LinyuRadius.largeRadius,
-              splashColor: widget.entry.iconGradient[0].withOpacity(0.12),
-              highlightColor: widget.entry.iconGradient[0].withOpacity(0.06),
-              child: Padding(
-                padding: const EdgeInsets.all(LinyuSpacing.base),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // 渐变图标容器
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: widget.entry.iconGradient,
+            splashColor: widget.entry.iconGradient[0].withOpacity(0.12),
+            highlightColor: widget.entry.iconGradient[0].withOpacity(0.06),
+            child: Padding(
+              padding: const EdgeInsets.all(LinyuSpacing.base),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // 渐变图标容器
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: widget.entry.iconGradient,
+                      ),
+                      borderRadius: BorderRadius.circular(LinyuRadius.medium),
+                      boxShadow: [
+                        BoxShadow(
+                          color: widget.entry.iconGradient[0].withOpacity(0.25),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
                         ),
-                        borderRadius:
-                            BorderRadius.circular(LinyuRadius.medium),
-                        boxShadow: [
-                          BoxShadow(
-                            color:
-                                widget.entry.iconGradient[0].withOpacity(0.25),
-                            blurRadius: 10,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        widget.entry.icon,
-                        size: 22,
-                        color: Colors.white,
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: LinyuSpacing.md),
-                    // 标题
-                    Text(
-                      widget.entry.title,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: colors.onSurface,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: Icon(
+                      widget.entry.icon,
+                      size: 22,
+                      color: Colors.white,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: LinyuSpacing.md),
+                  // 标题
+                  Text(
+                    widget.entry.title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: colors.onSurface,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
           ),
